@@ -264,7 +264,7 @@ as a second `odl_model` and use it with `odl_embed`.
 | Android AAR | ✅ built with Gradle 8.14 + NDK 27.2 (arm64-v8a, x86_64, 16 KB page aligned). Not yet run on a phone or emulator. |
 | C# binding | ✅ built with .NET 8 and run on Linux against `libodl.so`: `bindings/csharp/OnDeviceLLM.Smoke` passes 11/11 end-to-end checks |
 | Swift binding / iOS xcframework | ⚠️ written but **not compiled**: needs a Mac with Xcode (`scripts/build-apple.sh`) |
-| Windows `odl.dll` | ⚠️ the odl sources and CLI compile for Windows (MinGW cross-compile, no warnings). A full DLL build needs Visual Studio (`scripts/build-windows.ps1`). The Windows code paths have not been run yet. |
+| Windows `odl.dll` | ✅ built with Visual Studio 2022 on GitHub Actions (Windows x64, CPU). 86/86 C++ end-to-end tests and the C# check program pass there, including encrypted model loading. Not yet run on Windows on Arm or with a GPU. |
 | GPU paths (Metal / Vulkan / CUDA) | ⚠️ untested here (no GPU in the build environment) |
 
 ## Performance tips
