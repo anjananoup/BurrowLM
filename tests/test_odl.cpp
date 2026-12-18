@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -17,8 +18,7 @@ static int g_failed = 0, g_passed = 0;
     fprintf(stderr, "FAIL %s:%d: %s  (last error: %s)\n", __FILE__, __LINE__, #cond, odl_last_error()); } } while (0)
 
 static std::string tmp_path(const char * name) {
-    const char * dir = getenv("TMPDIR");
-    return std::string(dir ? dir : "/tmp") + "/" + name;
+    return (std::filesystem::temp_directory_path() / name).string();
 }
 
 static void write_file(const std::string & p, const std::string & data) {

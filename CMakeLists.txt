@@ -85,6 +85,8 @@ if(ODL_BUILD_SHARED)
 endif()
 
 if(WIN32)
+    # Keep <windows.h> from defining min/max macros (they break std::min/std::max).
+    target_compile_definitions(odl_obj PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_link_libraries(odl_obj PUBLIC bcrypt)
 elseif(ANDROID)
     target_link_libraries(odl_obj PUBLIC log)
