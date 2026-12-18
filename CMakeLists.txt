@@ -88,8 +88,10 @@ if(WIN32)
     # Keep <windows.h> from defining min/max macros (they break std::min/std::max).
     target_compile_definitions(odl_obj PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_link_libraries(odl_obj PUBLIC bcrypt)
+    target_link_libraries(odl PRIVATE bcrypt) # odl takes odl_obj's objects, not its link deps
 elseif(ANDROID)
     target_link_libraries(odl_obj PUBLIC log)
+    target_link_libraries(odl PRIVATE log)
 endif()
 
 install(TARGETS odl LIBRARY DESTINATION lib ARCHIVE DESTINATION lib RUNTIME DESTINATION bin)

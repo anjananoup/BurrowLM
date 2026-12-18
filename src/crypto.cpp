@@ -25,6 +25,9 @@
 #if defined(_WIN32)
 #  include <windows.h>
 #  include <bcrypt.h>
+#  if defined(_MSC_VER)
+#    pragma comment(lib, "bcrypt.lib")
+#  endif
 #elif defined(__APPLE__) || defined(__ANDROID__) || defined(__FreeBSD__) || defined(__OpenBSD__)
 #  include <stdlib.h> // arc4random_buf
 #else
