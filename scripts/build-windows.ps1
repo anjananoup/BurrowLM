@@ -1,4 +1,4 @@
-# Build odl.dll for Windows and copy it next to the C# binding.
+# Build burrowlm.dll for Windows and copy it next to the C# binding.
 # Needs Visual Studio 2022 (C++ workload) and CMake.
 #
 #   .\scripts\build-windows.ps1                    # CPU only (runs everywhere)
@@ -16,7 +16,7 @@ $Build = Join-Path $Root "build-win-$Arch-$Backend"
 
 $flags = @(
     "-DCMAKE_BUILD_TYPE=Release",
-    "-DODL_BUILD_SHARED=ON",
+    "-DBRW_BUILD_SHARED=ON",
     "-DGGML_NATIVE=OFF",      # portable binary; do not tune for the build machine
     "-DGGML_OPENMP=OFF"
 )
@@ -29,11 +29,11 @@ cmake -S $Root -B $Build -G "Visual Studio 17 2022" -A $Arch @flags
 cmake --build $Build --config Release --parallel
 
 $rid  = if ($Arch -eq "ARM64") { "win-arm64" } else { "win-x64" }
-$dest = Join-Path $Root "bindings\csharp\OnDeviceLLM\runtimes\$rid\native"
+$dest = Join-Path $Root "bindings\csharp\BurrowLM\runtimes\$rid\native"
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
-Copy-Item (Join-Path $Build "Release\odl.dll") $dest -Force
-Write-Host "==> $dest\odl.dll"
-Write-Host "    odl-cli.exe and odl-tests.exe are in $Build\Release"
+Copy-Item (Join-Path $Build "Release\burrowlm.dll") $dest -Force
+Write-Host "==> $dest\burrowlm.dll"
+Write-Host "    burrowlm-cli.exe and burrowlm-tests.exe are in $Build\Release"
 if ($Backend -eq "cuda") {
     Write-Host "    Ship cudart64_*.dll and cublas64_*.dll from the CUDA Toolkit with your app."
 }

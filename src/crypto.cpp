@@ -1,7 +1,7 @@
-// Encrypted model container (.odlm)
+// Encrypted model container (.brwm)
 //
 //   header (48 bytes, little endian)
-//     0  magic       "ODLM"
+//     0  magic       "BRWM"
 //     4  version     u32 = 1
 //     8  chunk_size  u32
 //    12  reserved    u32 = 0
@@ -34,11 +34,11 @@
 #  include <sys/random.h>
 #endif
 
-namespace odl {
+namespace burrowlm {
 
 namespace {
 
-constexpr char     kMagic[4]  = {'O', 'D', 'L', 'M'};
+constexpr char     kMagic[4]  = {'B', 'R', 'W', 'M'};
 constexpr uint32_t kVersion   = 1;
 constexpr size_t   kHeader    = 48;
 constexpr size_t   kMac       = 16;
@@ -108,12 +108,12 @@ bool random_bytes(uint8_t * out, size_t n) {
 namespace {
 
 // Encrypts plain_size bytes pulled from `read` (which fills exactly n bytes)
-// into a new .odlm file at `out`.
+// into a new .brwm file at `out`.
 template <typename Reader>
-odl_status encrypt_stream(Reader && read, int64_t plain_size, const std::string & out, const uint8_t key[32]) {
-    if (plain_size <= 0) return fail(ODL_ERR_INVALID_ARG, "nothing to encrypt");
+brw_status encrypt_stream(Reader && read, int64_t plain_size, const std::string & out, const uint8_t key[32]) {
+    if (plain_size <= 0) return fail(BRW_ERR_INVALID_ARG, "nothing to encrypt");
     FilePtr fout = open_file(out, "wb");
-    if (!fout) return fail(ODL_ERR_IO, "cannot create output file: " + out);
+    if (!fout) return fail(BRW_ERR_IO, "cannot create output file: " + out);
 
     uint8_t header[kHeader] = {};
     memcpy(header, kMagic, 4);
@@ -121,9 +121,9 @@ odl_status encrypt_stream(Reader && read, int64_t plain_size, const std::string 
     put_u32(header + 8, kCryptoChunkSize);
     put_u32(header + 12, 0);
     put_u64(header + 16, uint64_t(plain_size));
-    if (!random_bytes(header + 24, 24)) return fail(ODL_ERR_INTERNAL, "OS random generator failed");
+    if (!random_bytes(header + 24, 24)) return fail(BRW_ERR_INTERNAL, "OS random generator failed");
 
-    if (fwrite(header, 1, kHeader, fout.get()) != kHeader) return fail(ODL_ERR_IO, "write failed: " + out);
+    if (fwrite(header, 1, kHeader, fout.get()) != kHeader) return fail(BRW_ERR_IO, "write failed: " + out);
 
     crypto_aead_ctx ctx;
     crypto_aead_init_x(&ctx, key, header + 24);
@@ -132,36 +132,36 @@ odl_status encrypt_stream(Reader && read, int64_t plain_size, const std::string 
     uint8_t mac[kMac];
     uint8_t ad[kHeader + 1];
     int64_t remaining = plain_size;
-    odl_status st = ODL_OK;
+    brw_status st = BRW_OK;
     while (remaining > 0) {
         const size_t n = size_t(remaining < int64_t(kCryptoChunkSize) ? remaining : kCryptoChunkSize);
-        if (!read(plain.data(), n)) { st = fail(ODL_ERR_IO, "read failed while encrypting"); break; }
+        if (!read(plain.data(), n)) { st = fail(BRW_ERR_IO, "read failed while encrypting"); break; }
         remaining -= int64_t(n);
         make_ad(header, remaining == 0, ad);
         crypto_aead_write(&ctx, cipher.data(), mac, ad, sizeof ad, plain.data(), n);
         if (fwrite(cipher.data(), 1, n, fout.get()) != n || fwrite(mac, 1, kMac, fout.get()) != kMac) {
-            st = fail(ODL_ERR_IO, "write failed: " + out);
+            st = fail(BRW_ERR_IO, "write failed: " + out);
             break;
         }
     }
     crypto_wipe(&ctx, sizeof ctx);
     secure_zero(plain.data(), plain.size());
-    if (st == ODL_OK && fflush(fout.get()) != 0) st = fail(ODL_ERR_IO, "write failed: " + out);
+    if (st == BRW_OK && fflush(fout.get()) != 0) st = fail(BRW_ERR_IO, "write failed: " + out);
     return st;
 }
 
 } // namespace
 
-odl_status encrypt_file(const std::string & in, const std::string & out, const uint8_t key[32]) {
+brw_status encrypt_file(const std::string & in, const std::string & out, const uint8_t key[32]) {
     FilePtr fin = open_file(in, "rb");
-    if (!fin) return fail(ODL_ERR_IO, "cannot open input file: " + in);
+    if (!fin) return fail(BRW_ERR_IO, "cannot open input file: " + in);
     const int64_t plain_size = file_size(fin.get());
-    if (plain_size <= 0) return fail(ODL_ERR_IO, "input file is empty: " + in);
+    if (plain_size <= 0) return fail(BRW_ERR_IO, "input file is empty: " + in);
     FILE * f = fin.get();
     return encrypt_stream([f](uint8_t * dst, size_t n) { return fread(dst, 1, n, f) == n; }, plain_size, out, key);
 }
 
-odl_status encrypt_buffer(const std::vector<uint8_t> & data, const std::string & out, const uint8_t key[32]) {
+brw_status encrypt_buffer(const std::vector<uint8_t> & data, const std::string & out, const uint8_t key[32]) {
     size_t off = 0;
     return encrypt_stream([&](uint8_t * dst, size_t n) {
         if (off + n > data.size()) return false;
@@ -171,23 +171,23 @@ odl_status encrypt_buffer(const std::vector<uint8_t> & data, const std::string &
     }, int64_t(data.size()), out, key);
 }
 
-odl_status write_bytes(const std::string & path, const std::vector<uint8_t> & data) {
+brw_status write_bytes(const std::string & path, const std::vector<uint8_t> & data) {
     FilePtr f = open_file(path, "wb");
-    if (!f) return fail(ODL_ERR_IO, "cannot create file: " + path);
+    if (!f) return fail(BRW_ERR_IO, "cannot create file: " + path);
     if (fwrite(data.data(), 1, data.size(), f.get()) != data.size() || fflush(f.get()) != 0) {
-        return fail(ODL_ERR_IO, "write failed: " + path);
+        return fail(BRW_ERR_IO, "write failed: " + path);
     }
-    return ODL_OK;
+    return BRW_OK;
 }
 
-odl_status read_bytes(const std::string & path, std::vector<uint8_t> & data) {
+brw_status read_bytes(const std::string & path, std::vector<uint8_t> & data) {
     FilePtr f = open_file(path, "rb");
-    if (!f) return fail(ODL_ERR_IO, "cannot open file: " + path);
+    if (!f) return fail(BRW_ERR_IO, "cannot open file: " + path);
     const int64_t n = file_size(f.get());
-    if (n < 0) return fail(ODL_ERR_IO, "cannot read file: " + path);
+    if (n < 0) return fail(BRW_ERR_IO, "cannot read file: " + path);
     data.resize(size_t(n));
-    if (n > 0 && fread(data.data(), 1, size_t(n), f.get()) != size_t(n)) return fail(ODL_ERR_IO, "read failed: " + path);
-    return ODL_OK;
+    if (n > 0 && fread(data.data(), 1, size_t(n), f.get()) != size_t(n)) return fail(BRW_ERR_IO, "read failed: " + path);
+    return BRW_OK;
 }
 
 bool is_encrypted_file(const std::string & path) {
@@ -196,29 +196,29 @@ bool is_encrypted_file(const std::string & path) {
     return f && fread(magic, 1, 4, f.get()) == 4 && memcmp(magic, kMagic, 4) == 0;
 }
 
-odl_status decrypt_file(const std::string & in, const uint8_t key[32], std::vector<uint8_t> & plain) {
+brw_status decrypt_file(const std::string & in, const uint8_t key[32], std::vector<uint8_t> & plain) {
     FilePtr fin = open_file(in, "rb");
-    if (!fin) return fail(ODL_ERR_IO, "cannot open model file: " + in);
+    if (!fin) return fail(BRW_ERR_IO, "cannot open model file: " + in);
     const int64_t total = file_size(fin.get());
 
     uint8_t header[kHeader];
     if (total < int64_t(kHeader) || fread(header, 1, kHeader, fin.get()) != kHeader || memcmp(header, kMagic, 4) != 0) {
-        return fail(ODL_ERR_DECRYPT, "not an encrypted odl model (bad header)");
+        return fail(BRW_ERR_DECRYPT, "not an encrypted burrowlm model (bad header)");
     }
-    if (get_u32(header + 4) != kVersion) return fail(ODL_ERR_UNSUPPORTED, "unsupported encrypted model version");
+    if (get_u32(header + 4) != kVersion) return fail(BRW_ERR_UNSUPPORTED, "unsupported encrypted model version");
     const uint32_t chunk      = get_u32(header + 8);
     const uint64_t plain_size = get_u64(header + 16);
-    if (chunk == 0 || chunk > (64u << 20)) return fail(ODL_ERR_DECRYPT, "corrupted header (chunk size)");
+    if (chunk == 0 || chunk > (64u << 20)) return fail(BRW_ERR_DECRYPT, "corrupted header (chunk size)");
 
     const uint64_t n_chunks = (plain_size + chunk - 1) / chunk;
     if (uint64_t(total) != kHeader + plain_size + n_chunks * kMac) {
-        return fail(ODL_ERR_DECRYPT, "encrypted model is truncated or corrupted");
+        return fail(BRW_ERR_DECRYPT, "encrypted model is truncated or corrupted");
     }
 
     try {
         plain.resize(size_t(plain_size));
     } catch (const std::bad_alloc &) {
-        return fail(ODL_ERR_OUT_OF_MEMORY, "not enough memory to decrypt model");
+        return fail(BRW_ERR_OUT_OF_MEMORY, "not enough memory to decrypt model");
     }
 
     crypto_aead_ctx ctx;
@@ -233,19 +233,19 @@ odl_status decrypt_file(const std::string & in, const uint8_t key[32], std::vect
             crypto_wipe(&ctx, sizeof ctx);
             secure_zero(plain.data(), plain.size());
             plain.clear();
-            return fail(ODL_ERR_IO, "read failed: " + in);
+            return fail(BRW_ERR_IO, "read failed: " + in);
         }
         make_ad(header, i + 1 == n_chunks, ad);
         if (crypto_aead_read(&ctx, plain.data() + off, mac, ad, sizeof ad, cipher.data(), n) != 0) {
             crypto_wipe(&ctx, sizeof ctx);
             secure_zero(plain.data(), plain.size());
             plain.clear();
-            return fail(ODL_ERR_DECRYPT, "decryption failed: wrong key or file has been modified");
+            return fail(BRW_ERR_DECRYPT, "decryption failed: wrong key or file has been modified");
         }
         off += n;
     }
     crypto_wipe(&ctx, sizeof ctx);
-    return ODL_OK;
+    return BRW_OK;
 }
 
-} // namespace odl
+} // namespace burrowlm

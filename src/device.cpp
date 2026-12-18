@@ -21,7 +21,7 @@
 #  include <unistd.h>
 #endif
 
-namespace odl {
+namespace burrowlm {
 
 void query_ram(int64_t & total, int64_t & available) {
     total = 0;
@@ -70,7 +70,7 @@ void query_ram(int64_t & total, int64_t & available) {
 #endif
 }
 
-void query_device(odl_device_info & info) {
+void query_device(brw_device_info & info) {
     memset(&info, 0, sizeof info);
     query_ram(info.ram_total_bytes, info.ram_available_bytes);
 
@@ -95,4 +95,4 @@ void query_device(odl_device_info & info) {
     }
 }
 
-} // namespace odl
+} // namespace burrowlm

@@ -9,7 +9,7 @@
 #include <memory>
 #include <mutex>
 
-namespace odl {
+namespace burrowlm {
 
 namespace {
 
@@ -106,9 +106,9 @@ std::vector<std::string> chunk_text(const std::string & text, size_t chunk_chars
     return chunks;
 }
 
-} // namespace odl
+} // namespace burrowlm
 
-using namespace odl;
+using namespace burrowlm;
 
 // ============================================================================
 // index
@@ -123,12 +123,12 @@ struct Chunk {
     std::vector<float> vec;
 };
 
-constexpr char     kIndexMagic[4] = {'O', 'D', 'L', 'I'};
+constexpr char     kIndexMagic[4] = {'B', 'R', 'W', 'I'};
 constexpr uint32_t kIndexVersion  = 1;
 
-std::string embedder_name(odl_model * m) {
-    odl_model_info info;
-    odl_model_get_info(m, &info);
+std::string embedder_name(brw_model * m) {
+    brw_model_info info;
+    brw_model_get_info(m, &info);
     return std::string(info.architecture) + ":" + info.name;
 }
 
@@ -158,9 +158,9 @@ struct Reader {
 
 } // namespace
 
-struct odl_index {
-    odl_model *        embedder = nullptr;
-    odl_index_params   params{};
+struct brw_index {
+    brw_model *        embedder = nullptr;
+    brw_index_params   params{};
     std::string        embedder_id;
     int32_t            dim = 0;
     mutable std::mutex mtx;
@@ -169,18 +169,18 @@ struct odl_index {
 
 namespace {
 
-odl_status embed_text(odl_index * idx, const std::string & text, std::vector<float> & out) {
+brw_status embed_text(brw_index * idx, const std::string & text, std::vector<float> & out) {
     out.assign(size_t(idx->dim), 0.f);
     int32_t dim = idx->dim;
-    return odl_embed(idx->embedder, text.c_str(), out.data(), dim, &dim);
+    return brw_embed(idx->embedder, text.c_str(), out.data(), dim, &dim);
 }
 
-odl_status make_hits(const std::vector<std::pair<float, const Chunk *>> & top, odl_search_hit ** out, int32_t * n) {
+brw_status make_hits(const std::vector<std::pair<float, const Chunk *>> & top, brw_search_hit ** out, int32_t * n) {
     *out = nullptr;
     *n = 0;
-    if (top.empty()) return ODL_OK;
-    auto * hits = static_cast<odl_search_hit *>(calloc(top.size(), sizeof(odl_search_hit)));
-    if (!hits) return fail(ODL_ERR_OUT_OF_MEMORY, "allocation failed");
+    if (top.empty()) return BRW_OK;
+    auto * hits = static_cast<brw_search_hit *>(calloc(top.size(), sizeof(brw_search_hit)));
+    if (!hits) return fail(BRW_ERR_OUT_OF_MEMORY, "allocation failed");
     for (size_t i = 0; i < top.size(); ++i) {
         hits[i].doc_id      = dup_string(top[i].second->doc_id);
         hits[i].text        = dup_string(top[i].second->text);
@@ -189,46 +189,46 @@ odl_status make_hits(const std::vector<std::pair<float, const Chunk *>> & top, o
     }
     *out = hits;
     *n = int32_t(top.size());
-    return ODL_OK;
+    return BRW_OK;
 }
 
 } // namespace
 
 extern "C" {
 
-odl_index_params odl_index_default_params(void) {
-    odl_index_params p;
+brw_index_params brw_index_default_params(void) {
+    brw_index_params p;
     p.chunk_chars   = 800;
     p.overlap_chars = 120;
     return p;
 }
 
-odl_status odl_index_create(odl_model * embedder, const odl_index_params * params, odl_index ** out) {
-    if (!embedder || !out) return fail(ODL_ERR_INVALID_ARG, "embedder and out_index are required");
+brw_status brw_index_create(brw_model * embedder, const brw_index_params * params, brw_index ** out) {
+    if (!embedder || !out) return fail(BRW_ERR_INVALID_ARG, "embedder and out_index are required");
     *out = nullptr;
     clear_error();
-    auto idx = std::make_unique<odl_index>();
+    auto idx = std::make_unique<brw_index>();
     idx->embedder = embedder;
-    idx->params = params ? *params : odl_index_default_params();
+    idx->params = params ? *params : brw_index_default_params();
     if (idx->params.chunk_chars <= 0) idx->params.chunk_chars = 800;
     if (idx->params.overlap_chars < 0) idx->params.overlap_chars = 0;
     idx->embedder_id = embedder_name(embedder);
-    if (odl_status st = odl_embed(embedder, "x", nullptr, 0, &idx->dim); st != ODL_OK) return st;
+    if (brw_status st = brw_embed(embedder, "x", nullptr, 0, &idx->dim); st != BRW_OK) return st;
     *out = idx.release();
-    return ODL_OK;
+    return BRW_OK;
 }
 
-void odl_index_free(odl_index * index) { delete index; }
+void brw_index_free(brw_index * index) { delete index; }
 
-int32_t odl_index_count(const odl_index * index) {
+int32_t brw_index_count(const brw_index * index) {
     if (!index) return 0;
     std::lock_guard<std::mutex> lock(index->mtx);
     return int32_t(index->chunks.size());
 }
 
-odl_status odl_index_add(odl_index * idx, const char * doc_id, const char * text, int32_t * out_chunks) {
+brw_status brw_index_add(brw_index * idx, const char * doc_id, const char * text, int32_t * out_chunks) {
     if (out_chunks) *out_chunks = 0;
-    if (!idx || !doc_id || !*doc_id || !text) return fail(ODL_ERR_INVALID_ARG, "index, doc_id and text are required");
+    if (!idx || !doc_id || !*doc_id || !text) return fail(BRW_ERR_INVALID_ARG, "index, doc_id and text are required");
     clear_error();
 
     // Embed outside the lock: it is the slow part.
@@ -239,7 +239,7 @@ odl_status odl_index_add(odl_index * idx, const char * doc_id, const char * text
         c.doc_id = doc_id;
         c.index  = i++;
         c.text   = std::move(t);
-        if (odl_status st = embed_text(idx, c.text, c.vec); st != ODL_OK) return st;
+        if (brw_status st = embed_text(idx, c.text, c.vec); st != BRW_OK) return st;
         fresh.push_back(std::move(c));
     }
 
@@ -249,30 +249,30 @@ odl_status odl_index_add(odl_index * idx, const char * doc_id, const char * text
     const int32_t n = int32_t(fresh.size());
     std::move(fresh.begin(), fresh.end(), std::back_inserter(v));
     if (out_chunks) *out_chunks = n;
-    return ODL_OK;
+    return BRW_OK;
 }
 
-odl_status odl_index_remove(odl_index * idx, const char * doc_id, int32_t * out_removed) {
+brw_status brw_index_remove(brw_index * idx, const char * doc_id, int32_t * out_removed) {
     if (out_removed) *out_removed = 0;
-    if (!idx || !doc_id) return fail(ODL_ERR_INVALID_ARG, "index and doc_id are required");
+    if (!idx || !doc_id) return fail(BRW_ERR_INVALID_ARG, "index and doc_id are required");
     std::lock_guard<std::mutex> lock(idx->mtx);
     auto & v = idx->chunks;
     const size_t before = v.size();
     v.erase(std::remove_if(v.begin(), v.end(), [&](const Chunk & c) { return c.doc_id == doc_id; }), v.end());
     if (out_removed) *out_removed = int32_t(before - v.size());
-    return ODL_OK;
+    return BRW_OK;
 }
 
-odl_status odl_index_search(odl_index * idx, const char * query, int32_t top_k, odl_search_hit ** out_hits,
+brw_status brw_index_search(brw_index * idx, const char * query, int32_t top_k, brw_search_hit ** out_hits,
                             int32_t * out_count) {
     if (out_hits) *out_hits = nullptr;
     if (out_count) *out_count = 0;
-    if (!idx || !query || !out_hits || !out_count) return fail(ODL_ERR_INVALID_ARG, "index, query, out_hits and out_count are required");
+    if (!idx || !query || !out_hits || !out_count) return fail(BRW_ERR_INVALID_ARG, "index, query, out_hits and out_count are required");
     clear_error();
     if (top_k <= 0) top_k = 4;
 
     std::vector<float> q;
-    if (odl_status st = embed_text(idx, query, q); st != ODL_OK) return st;
+    if (brw_status st = embed_text(idx, query, q); st != BRW_OK) return st;
 
     std::lock_guard<std::mutex> lock(idx->mtx);
     std::vector<std::pair<float, const Chunk *>> scored;
@@ -289,7 +289,7 @@ odl_status odl_index_search(odl_index * idx, const char * query, int32_t top_k, 
     return make_hits(scored, out_hits, out_count);
 }
 
-void odl_search_hits_free(odl_search_hit * hits, int32_t count) {
+void brw_search_hits_free(brw_search_hit * hits, int32_t count) {
     if (!hits) return;
     for (int32_t i = 0; i < count; ++i) {
         free(hits[i].doc_id);
@@ -298,8 +298,8 @@ void odl_search_hits_free(odl_search_hit * hits, int32_t count) {
     free(hits);
 }
 
-odl_status odl_index_save(odl_index * idx, const char * path, const uint8_t key[32]) {
-    if (!idx || !path) return fail(ODL_ERR_INVALID_ARG, "index and path are required");
+brw_status brw_index_save(brw_index * idx, const char * path, const uint8_t key[32]) {
+    if (!idx || !path) return fail(BRW_ERR_INVALID_ARG, "index and path are required");
     clear_error();
     std::vector<uint8_t> b;
     {
@@ -319,27 +319,27 @@ odl_status odl_index_save(odl_index * idx, const char * path, const uint8_t key[
             b.insert(b.end(), f, f + c.vec.size() * sizeof(float));
         }
     }
-    odl_status st = key ? encrypt_buffer(b, path, key) : write_bytes(path, b);
+    brw_status st = key ? encrypt_buffer(b, path, key) : write_bytes(path, b);
     secure_zero(b.data(), b.size());
     return st;
 }
 
-odl_status odl_index_load(odl_model * embedder, const char * path, const uint8_t key[32], odl_index ** out) {
-    if (!embedder || !path || !out) return fail(ODL_ERR_INVALID_ARG, "embedder, path and out_index are required");
+brw_status brw_index_load(brw_model * embedder, const char * path, const uint8_t key[32], brw_index ** out) {
+    if (!embedder || !path || !out) return fail(BRW_ERR_INVALID_ARG, "embedder, path and out_index are required");
     *out = nullptr;
     clear_error();
 
     std::vector<uint8_t> b;
     const bool encrypted = is_encrypted_file(path);
-    if (encrypted && !key) return fail(ODL_ERR_DECRYPT, "index file is encrypted; a key is required");
-    if (odl_status st = encrypted ? decrypt_file(path, key, b) : read_bytes(path, b); st != ODL_OK) return st;
+    if (encrypted && !key) return fail(BRW_ERR_DECRYPT, "index file is encrypted; a key is required");
+    if (brw_status st = encrypted ? decrypt_file(path, key, b) : read_bytes(path, b); st != BRW_OK) return st;
     struct Wipe { std::vector<uint8_t> & v; ~Wipe() { secure_zero(v.data(), v.size()); } } wipe{b};
 
-    if (b.size() < 8 || memcmp(b.data(), kIndexMagic, 4) != 0) return fail(ODL_ERR_IO, "not an odl index file");
+    if (b.size() < 8 || memcmp(b.data(), kIndexMagic, 4) != 0) return fail(BRW_ERR_IO, "not an burrowlm index file");
     Reader r{b, 4};
-    if (r.u32() != kIndexVersion) return fail(ODL_ERR_UNSUPPORTED, "unsupported index version");
+    if (r.u32() != kIndexVersion) return fail(BRW_ERR_UNSUPPORTED, "unsupported index version");
 
-    auto idx = std::make_unique<odl_index>();
+    auto idx = std::make_unique<brw_index>();
     idx->embedder = embedder;
     idx->dim = int32_t(r.u32());
     idx->params.chunk_chars = int32_t(r.u32());
@@ -347,9 +347,9 @@ odl_status odl_index_load(odl_model * embedder, const char * path, const uint8_t
     idx->embedder_id = r.str();
 
     int32_t model_dim = 0;
-    if (odl_status st = odl_embed(embedder, "x", nullptr, 0, &model_dim); st != ODL_OK) return st;
+    if (brw_status st = brw_embed(embedder, "x", nullptr, 0, &model_dim); st != BRW_OK) return st;
     if (model_dim != idx->dim || embedder_name(embedder) != idx->embedder_id) {
-        return fail(ODL_ERR_INVALID_ARG, "index was built with embedder '" + idx->embedder_id +
+        return fail(BRW_ERR_INVALID_ARG, "index was built with embedder '" + idx->embedder_id +
                                              "'; load that model or rebuild the index");
     }
 
@@ -366,22 +366,22 @@ odl_status odl_index_load(odl_model * embedder, const char * path, const uint8_t
         r.pos += bytes;
         idx->chunks.push_back(std::move(c));
     }
-    if (!r.ok || r.pos != b.size()) return fail(ODL_ERR_IO, "index file is truncated or corrupted");
+    if (!r.ok || r.pos != b.size()) return fail(BRW_ERR_IO, "index file is truncated or corrupted");
     *out = idx.release();
-    return ODL_OK;
+    return BRW_OK;
 }
 
-odl_status odl_ask(odl_model * llm, odl_index * idx, const char * question, int32_t top_k, char ** out_answer,
-                   odl_search_hit ** out_sources, int32_t * out_n_sources) {
+brw_status brw_ask(brw_model * llm, brw_index * idx, const char * question, int32_t top_k, char ** out_answer,
+                   brw_search_hit ** out_sources, int32_t * out_n_sources) {
     if (out_answer) *out_answer = nullptr;
     if (out_sources) *out_sources = nullptr;
     if (out_n_sources) *out_n_sources = 0;
-    if (!llm || !idx || !question || !out_answer) return fail(ODL_ERR_INVALID_ARG, "llm, index, question and out_answer are required");
+    if (!llm || !idx || !question || !out_answer) return fail(BRW_ERR_INVALID_ARG, "llm, index, question and out_answer are required");
     clear_error();
 
-    odl_search_hit * hits = nullptr;
+    brw_search_hit * hits = nullptr;
     int32_t n = 0;
-    if (odl_status st = odl_index_search(idx, question, top_k > 0 ? top_k : 4, &hits, &n); st != ODL_OK) return st;
+    if (brw_status st = brw_index_search(idx, question, top_k > 0 ? top_k : 4, &hits, &n); st != BRW_OK) return st;
 
     std::string context;
     for (int32_t i = 0; i < n; ++i) {
@@ -389,12 +389,12 @@ odl_status odl_ask(odl_model * llm, odl_index * idx, const char * question, int3
     }
     if (context.empty()) context = "(no documents)";
 
-    odl_status st = odl_answer(llm, question, context.c_str(), out_answer);
-    if (st == ODL_OK && out_sources && out_n_sources) {
+    brw_status st = brw_answer(llm, question, context.c_str(), out_answer);
+    if (st == BRW_OK && out_sources && out_n_sources) {
         *out_sources = hits;
         *out_n_sources = n;
     } else {
-        odl_search_hits_free(hits, n);
+        brw_search_hits_free(hits, n);
     }
     return st;
 }

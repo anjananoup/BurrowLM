@@ -1,12 +1,12 @@
-// Android library (AAR) wrapping libodl via JNI.
-//   ./gradlew assembleRelease   ->  build/outputs/aar/ondevice-llm-release.aar
+// Android library (AAR) wrapping libburrowlm via JNI.
+//   ./gradlew assembleRelease   ->  build/outputs/aar/burrowlm-release.aar
 plugins {
     id("com.android.library") version "8.7.3"
     id("org.jetbrains.kotlin.android") version "2.1.0"
 }
 
 android {
-    namespace = "com.ondevice.llm"
+    namespace = "io.github.anjananoup.burrowlm"
     compileSdk = 35
     ndkVersion = "27.2.12479018"
 
@@ -22,8 +22,8 @@ android {
                     "-DGGML_OPENMP=OFF",
                     "-DGGML_LLAMAFILE=OFF",
                 )
-                // Vulkan GPU offload: ./gradlew assembleRelease -Podl.vulkan=true
-                if (project.findProperty("odl.vulkan") == "true") arguments += "-DGGML_VULKAN=ON"
+                // Vulkan GPU offload: ./gradlew assembleRelease -Pburrowlm.vulkan=true
+                if (project.findProperty("burrowlm.vulkan") == "true") arguments += "-DGGML_VULKAN=ON"
                 cppFlags += listOf("-O3")
             }
         }

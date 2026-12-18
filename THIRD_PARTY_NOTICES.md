@@ -1,7 +1,7 @@
 # Third-party notices
 
-OnDeviceLLM is MIT licensed (see `LICENSE`). Binaries built from it (`libodl`,
-`odl.dll`, the Android AAR, `OdlCore.xcframework`) also contain the components
+BurrowLM is MIT licensed (see `LICENSE`). Binaries built from it (`libburrowlm`,
+`burrowlm.dll`, the Android AAR, `BurrowLMCore.xcframework`) also contain the components
 below. Their licences are permissive and compatible with MIT; keep this file
 (or equivalent notices) with redistributed binaries.
 

@@ -4,7 +4,7 @@
 
 #include <cstdio>
 
-namespace odl {
+namespace burrowlm {
 
 std::string gbnf_escape(const std::string & s) {
     std::string out;
@@ -82,4 +82,4 @@ size_t utf8_incomplete_tail(const std::string & s) {
     return 0;
 }
 
-} // namespace odl
+} // namespace burrowlm

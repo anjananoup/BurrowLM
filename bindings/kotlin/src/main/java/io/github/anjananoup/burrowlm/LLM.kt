@@ -1,8 +1,8 @@
-package com.ondevice.llm
+package io.github.anjananoup.burrowlm
 
 import java.io.Closeable
 
-/** Thrown by every call that fails. [code] mirrors the C `odl_status`. */
+/** Thrown by every call that fails. [code] mirrors the C `brw_status`. */
 class LLMException(val code: Int, message: String) : Exception(message) {
     companion object {
         const val CANCELLED = 11
@@ -82,7 +82,7 @@ class LLM private constructor(handle: Long) : Closeable {
 
     companion object {
         init {
-            System.loadLibrary("odl_jni")
+            System.loadLibrary("burrowlm_jni")
         }
 
         @JvmStatic @JvmOverloads

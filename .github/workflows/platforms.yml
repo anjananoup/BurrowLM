@@ -24,18 +24,18 @@ env:
 jobs:
   windows:
     if: inputs.target == 'windows' || inputs.target == 'both'
-    name: Windows x64 (odl.dll)
+    name: Windows x64 (burrowlm.dll)
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
-      - name: Build odl.dll (CPU)
+      - name: Build burrowlm.dll (CPU)
         shell: pwsh
         run: ./scripts/build-windows.ps1 -Backend cpu -Arch x64
 
       - name: Unit tests
-        run: build-win-x64-cpu\Release\odl-tests.exe
+        run: build-win-x64-cpu\Release\burrowlm-tests.exe
 
       - name: End-to-end tests with a model
         if: inputs.run_model_tests
@@ -43,18 +43,18 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force models | Out-Null
           Invoke-WebRequest -Uri $env:QWEN_URL -OutFile models\qwen0.5b.gguf
-          $env:ODL_TEST_MODEL = "$PWD\models\qwen0.5b.gguf"
-          build-win-x64-cpu\Release\odl-tests.exe
-          dotnet build -c Release bindings\csharp\OnDeviceLLM.Smoke
-          Copy-Item build-win-x64-cpu\Release\odl.dll bindings\csharp\OnDeviceLLM.Smoke\bin\Release\net8.0\
-          dotnet bindings\csharp\OnDeviceLLM.Smoke\bin\Release\net8.0\OnDeviceLLM.Smoke.dll models\qwen0.5b.gguf
+          $env:BRW_TEST_MODEL = "$PWD\models\qwen0.5b.gguf"
+          build-win-x64-cpu\Release\burrowlm-tests.exe
+          dotnet build -c Release bindings\csharp\BurrowLM.Smoke
+          Copy-Item build-win-x64-cpu\Release\burrowlm.dll bindings\csharp\BurrowLM.Smoke\bin\Release\net8.0\
+          dotnet bindings\csharp\BurrowLM.Smoke\bin\Release\net8.0\BurrowLM.Smoke.dll models\qwen0.5b.gguf
 
       - uses: actions/upload-artifact@v7
         with:
-          name: odl-windows-x64
+          name: burrowlm-windows-x64
           path: |
-            build-win-x64-cpu/Release/odl.dll
-            build-win-x64-cpu/Release/odl-cli.exe
+            build-win-x64-cpu/Release/burrowlm.dll
+            build-win-x64-cpu/Release/burrowlm-cli.exe
           retention-days: 14
 
   apple:
@@ -68,7 +68,7 @@ jobs:
       - name: Install Ninja
         run: brew install ninja || true
 
-      - name: Build OdlCore.xcframework (iOS device, iOS simulator, macOS)
+      - name: Build BurrowLMCore.xcframework (iOS device, iOS simulator, macOS)
         run: ./scripts/build-apple.sh
 
       - name: Compile Swift package for macOS
@@ -77,26 +77,26 @@ jobs:
 
       - name: Compile Swift package for iOS
         working-directory: bindings/swift
-        run: xcodebuild -scheme OnDeviceLLM -destination 'generic/platform=iOS' -quiet build
+        run: xcodebuild -scheme BurrowLM -destination 'generic/platform=iOS' -quiet build
 
       - name: Native macOS unit tests
         run: |
           cmake -S . -B build-macos -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build-macos -j
-          ./build-macos/odl-tests
+          ./build-macos/burrowlm-tests
 
       - name: End-to-end tests with a model (Metal GPU)
         if: inputs.run_model_tests
         run: |
           mkdir -p models
           curl -fsSL -o models/qwen0.5b.gguf "$QWEN_URL"
-          ODL_TEST_MODEL="$PWD/models/qwen0.5b.gguf" ./build-macos/odl-tests
+          BRW_TEST_MODEL="$PWD/models/qwen0.5b.gguf" ./build-macos/burrowlm-tests
 
       - name: Zip XCFramework
-        run: cd bindings/swift && zip -qr OdlCore.xcframework.zip OdlCore.xcframework
+        run: cd bindings/swift && zip -qr BurrowLMCore.xcframework.zip BurrowLMCore.xcframework
 
       - uses: actions/upload-artifact@v7
         with:
-          name: OdlCore-xcframework
-          path: bindings/swift/OdlCore.xcframework.zip
+          name: BurrowLMCore-xcframework
+          path: bindings/swift/BurrowLMCore.xcframework.zip
           retention-days: 14

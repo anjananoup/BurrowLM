@@ -1,11 +1,11 @@
-using OnDeviceLLM;
+using BurrowLM;
 
-if (args.Length < 1) { Console.Error.WriteLine("usage: OnDeviceLLM.Smoke model.gguf [embedder.gguf]"); return 2; }
+if (args.Length < 1) { Console.Error.WriteLine("usage: BurrowLM.Smoke model.gguf [embedder.gguf]"); return 2; }
 int failures = 0;
 void Check(bool ok, string what) { Console.WriteLine($"{(ok ? "ok  " : "FAIL")} {what}"); if (!ok) failures++; }
 
 var d = LLM.GetDeviceInfo();
-Console.WriteLine($"odl {LLM.Version}; RAM {d.RamTotalBytes >> 20} MB; GPUs {d.GpuCount} {d.GpuName}");
+Console.WriteLine($"burrowlm {LLM.Version}; RAM {d.RamTotalBytes >> 20} MB; GPUs {d.GpuCount} {d.GpuName}");
 
 using var llm = LLM.Load(args[0]);
 Console.WriteLine(llm.Info);
@@ -45,7 +45,7 @@ using (var idx = DocumentIndex.Create(embedder ?? llm))
     var a = idx.Ask(llm, "Until when do unused vacation days carry over?", 2);
     Check(a.Text.Contains("March") && a.Sources.Any(s => s.DocId == "hr"), $"index ask: {a.Text} (sources: {string.Join(",", a.Sources.Select(s => s.DocId))})");
     var key = LLM.GenerateKey();
-    var path = Path.Combine(Path.GetTempPath(), "odl-smoke-index.odlm");
+    var path = Path.Combine(Path.GetTempPath(), "burrowlm-smoke-index.brwm");
     idx.Save(path, key);
     using (var re = DocumentIndex.Load(embedder ?? llm, path, key)) Check(re.Count == idx.Count, "encrypted index save/load");
     try { DocumentIndex.Load(embedder ?? llm, path, LLM.GenerateKey()); Check(false, "wrong key rejected"); }

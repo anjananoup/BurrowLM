@@ -20,7 +20,7 @@ echo "sdk.dir=$SDK" > local.properties
 
 extra=()
 if [[ "${1:-}" == "vulkan" ]]; then
-  extra+=("-Podl.vulkan=true")
+  extra+=("-Pburrowlm.vulkan=true")
 fi
 
 if [[ -x ./gradlew ]]; then G=./gradlew; else G=gradle; fi

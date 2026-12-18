@@ -5,16 +5,16 @@
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <RootNamespace>OnDeviceLLM</RootNamespace>
-    <PackageId>OnDeviceLLM</PackageId>
+    <RootNamespace>BurrowLM</RootNamespace>
+    <PackageId>BurrowLM</PackageId>
     <Version>0.1.0</Version>
     <Description>Run small open LLMs fully on-device (RAM or VRAM) with task APIs.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <RepositoryUrl>https://github.com/anjananoup/OnDevice-llm</RepositoryUrl>
+    <RepositoryUrl>https://github.com/anjananoup/BurrowLM</RepositoryUrl>
   </PropertyGroup>
 
-  <!-- Native libraries: put scripts/build-windows.ps1 output in runtimes/win-x64/native/odl.dll
-       (and runtimes/linux-x64/native/libodl.so, runtimes/osx-arm64/native/libodl.dylib if needed).
+  <!-- Native libraries: put scripts/build-windows.ps1 output in runtimes/win-x64/native/burrowlm.dll
+       (and runtimes/linux-x64/native/libburrowlm.so, runtimes/osx-arm64/native/libburrowlm.dylib if needed).
        NuGet consumers get the right one per RID automatically. -->
   <ItemGroup>
     <None Include="runtimes\**\*" Pack="true" PackagePath="runtimes\%(RecursiveDir)" />

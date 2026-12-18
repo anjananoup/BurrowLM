@@ -57,16 +57,16 @@ jobs:
 
       - name: Unit + integration tests
         env:
-          ODL_TEST_MODEL: ${{ github.workspace }}/models/qwen0.5b.gguf
-          ODL_TEST_EMBED_MODEL: ${{ github.workspace }}/models/bge-small.gguf
-        run: ./build/odl-tests
+          BRW_TEST_MODEL: ${{ github.workspace }}/models/qwen0.5b.gguf
+          BRW_TEST_EMBED_MODEL: ${{ github.workspace }}/models/bge-small.gguf
+        run: ./build/burrowlm-tests
 
       - name: C# binding end-to-end
         env:
           LD_LIBRARY_PATH: ${{ github.workspace }}/build
           DOTNET_CLI_TELEMETRY_OPTOUT: "1"
         run: |
-          dotnet run -c Release --project bindings/csharp/OnDeviceLLM.Smoke -- \
+          dotnet run -c Release --project bindings/csharp/BurrowLM.Smoke -- \
             models/qwen0.5b.gguf models/bge-small.gguf
 
   android:
@@ -91,6 +91,6 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: ondevice-llm-android-aar
+          name: burrowlm-android-aar
           path: bindings/kotlin/build/outputs/aar/*.aar
           retention-days: 14

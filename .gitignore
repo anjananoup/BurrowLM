@@ -1,6 +1,6 @@
 build*/
 *.gguf
-*.odlm
+*.brwm
 *.key
 .DS_Store
 .gradle/
@@ -9,5 +9,5 @@ bin/
 obj/
 local.properties
 .cxx/
-bindings/swift/OdlCore.xcframework/
-bindings/csharp/OnDeviceLLM/runtimes/
+bindings/swift/BurrowLMCore.xcframework/
+bindings/csharp/BurrowLM/runtimes/

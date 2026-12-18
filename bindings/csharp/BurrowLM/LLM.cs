@@ -5,7 +5,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace OnDeviceLLM;
+namespace BurrowLM;
 
 public sealed class LLMException : Exception
 {
@@ -61,13 +61,13 @@ internal static class Interop
     internal static void Check(int status)
     {
         if (status != 0)
-            throw new LLMException(status, Marshal.PtrToStringUTF8(Native.odl_last_error()) ?? "unknown error");
+            throw new LLMException(status, Marshal.PtrToStringUTF8(Native.brw_last_error()) ?? "unknown error");
     }
 
     internal static string Take(IntPtr p)
     {
         try { return Marshal.PtrToStringUTF8(p) ?? ""; }
-        finally { Native.odl_string_free(p); }
+        finally { Native.brw_string_free(p); }
     }
 
     internal static unsafe string FixedString(byte* p, int max)
@@ -116,7 +116,7 @@ internal static class Interop
         {
             int st = call(in p, cb, out var text);
             GC.KeepAlive(cb);
-            if (callbackError is not null) { Native.odl_string_free(text); throw callbackError; }
+            if (callbackError is not null) { Native.brw_string_free(text); throw callbackError; }
             Check(st);
             return Take(text);
         }
@@ -142,7 +142,7 @@ public sealed class LLM : IDisposable
     private static Native.ModelParams ToNative(ModelOptions? o)
     {
         o ??= new ModelOptions();
-        var p = Native.odl_model_default_params();
+        var p = Native.brw_model_default_params();
         p.Device = (int)o.Device;
         p.NGpuLayers = o.GpuLayers ?? -2;
         p.NCtx = o.ContextLength;
@@ -151,14 +151,14 @@ public sealed class LLM : IDisposable
         return p;
     }
 
-    public static string Version => Marshal.PtrToStringUTF8(Native.odl_version()) ?? "";
+    public static string Version => Marshal.PtrToStringUTF8(Native.brw_version()) ?? "";
 
     /// <summary>0 = silent, 1 = errors, 2 = warnings, 3 = info (stderr).</summary>
-    public static void SetLogLevel(int level) => Native.odl_set_log_level(level);
+    public static void SetLogLevel(int level) => Native.brw_set_log_level(level);
 
     public static unsafe DeviceInfo GetDeviceInfo()
     {
-        Interop.Check(Native.odl_get_device_info(out var d));
+        Interop.Check(Native.brw_get_device_info(out var d));
         return new DeviceInfo(d.RamTotalBytes, d.RamAvailableBytes, d.GpuCount, Interop.FixedString(d.GpuName, 128),
                               d.VramTotalBytes, d.VramFreeBytes, d.GpuUnifiedMemory != 0);
     }
@@ -167,7 +167,7 @@ public sealed class LLM : IDisposable
     public static LLM Load(string path, ModelOptions? options = null)
     {
         var p = ToNative(options);
-        Interop.Check(Native.odl_model_load(path, in p, out var h));
+        Interop.Check(Native.brw_model_load(path, in p, out var h));
         return new LLM(h);
     }
 
@@ -176,7 +176,7 @@ public sealed class LLM : IDisposable
     {
         if (key is null || key.Length != 32) throw new ArgumentException("key must be 32 bytes", nameof(key));
         var p = ToNative(options);
-        Interop.Check(Native.odl_model_load_encrypted(path, key, in p, out var h));
+        Interop.Check(Native.brw_model_load_encrypted(path, key, in p, out var h));
         return new LLM(h);
     }
 
@@ -185,45 +185,45 @@ public sealed class LLM : IDisposable
     public static byte[] GenerateKey()
     {
         var k = new byte[32];
-        Interop.Check(Native.odl_generate_key(k));
+        Interop.Check(Native.brw_generate_key(k));
         return k;
     }
 
     public static void Encrypt(string inputPath, string outputPath, byte[] key)
     {
         if (key is null || key.Length != 32) throw new ArgumentException("key must be 32 bytes", nameof(key));
-        Interop.Check(Native.odl_encrypt_model_file(inputPath, outputPath, key));
+        Interop.Check(Native.brw_encrypt_model_file(inputPath, outputPath, key));
     }
 
     public unsafe ModelInfo Info
     {
         get
         {
-            Interop.Check(Native.odl_model_get_info(Handle, out var i));
+            Interop.Check(Native.brw_model_get_info(Handle, out var i));
             return new ModelInfo(Interop.FixedString(i.Name, 128), Interop.FixedString(i.Architecture, 64), i.NParams,
                                  i.SizeBytes, i.NLayers, i.NGpuLayers, i.NCtx, i.NCtxTrain, i.NEmbd);
         }
     }
 
     /// <summary>Stop the running task (safe from any thread).</summary>
-    public void Cancel() => Native.odl_model_cancel(Handle);
+    public void Cancel() => Native.brw_model_cancel(Handle);
 
     public string Complete(string prompt, GenerationOptions? options = null, Func<string, bool>? onToken = null)
     {
         var h = Handle;
         return Interop.Generate(options, onToken, (in Native.GenParams p, Native.TokenCallback? cb, out IntPtr t) =>
-            Native.odl_complete(h, prompt, in p, cb, IntPtr.Zero, out t));
+            Native.brw_complete(h, prompt, in p, cb, IntPtr.Zero, out t));
     }
 
     public ChatSession NewChat(string? systemPrompt = null)
     {
-        Interop.Check(Native.odl_session_create(Handle, systemPrompt, out var s));
+        Interop.Check(Native.brw_session_create(Handle, systemPrompt, out var s));
         return new ChatSession(this, s);
     }
 
     public string Summarize(string text, int maxWords = 0)
     {
-        Interop.Check(Native.odl_summarize(Handle, text, maxWords, out var r));
+        Interop.Check(Native.brw_summarize(Handle, text, maxWords, out var r));
         return Interop.Take(r);
     }
 
@@ -233,7 +233,7 @@ public sealed class LLM : IDisposable
         var arr = Interop.Utf8Array(labels);
         try
         {
-            Interop.Check(Native.odl_classify(Handle, text, arr, (nuint)labels.Count, out int idx));
+            Interop.Check(Native.brw_classify(Handle, text, arr, (nuint)labels.Count, out int idx));
             return labels[idx];
         }
         finally { Interop.FreeUtf8Array(arr); }
@@ -246,7 +246,7 @@ public sealed class LLM : IDisposable
         var arr = Interop.Utf8Array(fields);
         try
         {
-            Interop.Check(Native.odl_extract_json(Handle, text, fields.Count > 0 ? arr : null, (nuint)fields.Count, instruction, out var r));
+            Interop.Check(Native.brw_extract_json(Handle, text, fields.Count > 0 ? arr : null, (nuint)fields.Count, instruction, out var r));
             return Interop.Take(r);
         }
         finally { Interop.FreeUtf8Array(arr); }
@@ -254,21 +254,21 @@ public sealed class LLM : IDisposable
 
     public string Translate(string text, string targetLanguage)
     {
-        Interop.Check(Native.odl_translate(Handle, text, targetLanguage, out var r));
+        Interop.Check(Native.brw_translate(Handle, text, targetLanguage, out var r));
         return Interop.Take(r);
     }
 
     public string Answer(string question, string context)
     {
-        Interop.Check(Native.odl_answer(Handle, question, context, out var r));
+        Interop.Check(Native.brw_answer(Handle, question, context, out var r));
         return Interop.Take(r);
     }
 
     public float[] Embed(string text)
     {
-        Interop.Check(Native.odl_embed(Handle, text, null, 0, out int dim));
+        Interop.Check(Native.brw_embed(Handle, text, null, 0, out int dim));
         var v = new float[dim];
-        Interop.Check(Native.odl_embed(Handle, text, v, dim, out dim));
+        Interop.Check(Native.brw_embed(Handle, text, v, dim, out dim));
         return v;
     }
 
@@ -289,7 +289,7 @@ public sealed class LLM : IDisposable
     public void Dispose()
     {
         var h = Interlocked.Exchange(ref _handle, IntPtr.Zero);
-        if (h != IntPtr.Zero) Native.odl_model_free(h);
+        if (h != IntPtr.Zero) Native.brw_model_free(h);
         GC.SuppressFinalize(this);
     }
 
@@ -310,19 +310,19 @@ public sealed class ChatSession : IDisposable
     {
         var h = Handle;
         return Interop.Generate(options, onToken, (in Native.GenParams p, Native.TokenCallback? cb, out IntPtr t) =>
-            Native.odl_session_chat(h, message, in p, cb, IntPtr.Zero, out t));
+            Native.brw_session_chat(h, message, in p, cb, IntPtr.Zero, out t));
     }
 
     public Task<string> SendAsync(string message, GenerationOptions? options = null, Func<string, bool>? onToken = null) =>
         Task.Run(() => Send(message, options, onToken));
 
-    public void Reset() => Native.odl_session_reset(Handle);
-    public void Cancel() => Native.odl_session_cancel(Handle);
+    public void Reset() => Native.brw_session_reset(Handle);
+    public void Cancel() => Native.brw_session_cancel(Handle);
 
     public void Dispose()
     {
         var h = Interlocked.Exchange(ref _handle, IntPtr.Zero);
-        if (h != IntPtr.Zero) Native.odl_session_free(h);
+        if (h != IntPtr.Zero) Native.brw_session_free(h);
         GC.KeepAlive(_model);
         GC.SuppressFinalize(this);
     }
@@ -347,42 +347,42 @@ public sealed class DocumentIndex : IDisposable
     public static DocumentIndex Create(LLM embedder, int chunkChars = 800, int overlapChars = 120)
     {
         var p = new Native.IndexParams { ChunkChars = chunkChars, OverlapChars = overlapChars };
-        Interop.Check(Native.odl_index_create(embedder.Handle, in p, out var h));
+        Interop.Check(Native.brw_index_create(embedder.Handle, in p, out var h));
         return new DocumentIndex(embedder, h);
     }
 
     /// <summary>Load an index saved with <see cref="Save"/>. Pass the key if it was saved encrypted.</summary>
     public static DocumentIndex Load(LLM embedder, string path, byte[]? key = null)
     {
-        Interop.Check(Native.odl_index_load(embedder.Handle, path, key, out var h));
+        Interop.Check(Native.brw_index_load(embedder.Handle, path, key, out var h));
         return new DocumentIndex(embedder, h);
     }
 
-    public int Count => Native.odl_index_count(Handle);
+    public int Count => Native.brw_index_count(Handle);
 
     /// <summary>Adds or replaces a document. Returns the number of chunks.</summary>
     public int Add(string docId, string text)
     {
-        Interop.Check(Native.odl_index_add(Handle, docId, text, out int n));
+        Interop.Check(Native.brw_index_add(Handle, docId, text, out int n));
         return n;
     }
 
     public int Remove(string docId)
     {
-        Interop.Check(Native.odl_index_remove(Handle, docId, out int n));
+        Interop.Check(Native.brw_index_remove(Handle, docId, out int n));
         return n;
     }
 
     public IReadOnlyList<SearchHit> Search(string query, int topK = 4)
     {
-        Interop.Check(Native.odl_index_search(Handle, query, topK, out var hits, out int count));
+        Interop.Check(Native.brw_index_search(Handle, query, topK, out var hits, out int count));
         return ReadHits(hits, count);
     }
 
     /// <summary>Retrieve the best chunks and answer from them with <paramref name="llm"/>.</summary>
     public Answer Ask(LLM llm, string question, int topK = 4)
     {
-        Interop.Check(Native.odl_ask(llm.Handle, Handle, question, topK, out var ans, out var src, out int n));
+        Interop.Check(Native.brw_ask(llm.Handle, Handle, question, topK, out var ans, out var src, out int n));
         return new Answer(Interop.Take(ans), ReadHits(src, n));
     }
 
@@ -391,7 +391,7 @@ public sealed class DocumentIndex : IDisposable
     public Task<Answer> AskAsync(LLM llm, string question, int topK = 4) => Task.Run(() => Ask(llm, question, topK));
 
     /// <summary>Save to disk; with a key the file is encrypted.</summary>
-    public void Save(string path, byte[]? key = null) => Interop.Check(Native.odl_index_save(Handle, path, key));
+    public void Save(string path, byte[]? key = null) => Interop.Check(Native.brw_index_save(Handle, path, key));
 
     private static unsafe IReadOnlyList<SearchHit> ReadHits(IntPtr hits, int count)
     {
@@ -405,14 +405,14 @@ public sealed class DocumentIndex : IDisposable
                                        p[i].ChunkIndex, p[i].Score));
             }
         }
-        finally { Native.odl_search_hits_free(hits, count); }
+        finally { Native.brw_search_hits_free(hits, count); }
         return list;
     }
 
     public void Dispose()
     {
         var h = Interlocked.Exchange(ref _handle, IntPtr.Zero);
-        if (h != IntPtr.Zero) Native.odl_index_free(h);
+        if (h != IntPtr.Zero) Native.brw_index_free(h);
         GC.KeepAlive(_embedder);
         GC.SuppressFinalize(this);
     }

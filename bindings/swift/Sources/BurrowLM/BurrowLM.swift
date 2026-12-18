@@ -1,37 +1,37 @@
 import Foundation
-import OdlCore
+import BurrowLMCore
 
-/// Error thrown by every OnDeviceLLM call. `code` mirrors `odl_status`.
+/// Error thrown by every BurrowLM call. `code` mirrors `brw_status`.
 public struct LLMError: Error, CustomStringConvertible {
     public let code: Int32
     public let message: String
-    public var description: String { "OnDeviceLLM error \(code): \(message)" }
+    public var description: String { "BurrowLM error \(code): \(message)" }
 
-    public static let cancelledCode = Int32(ODL_ERR_CANCELLED.rawValue)
-    public static let outOfMemoryCode = Int32(ODL_ERR_OUT_OF_MEMORY.rawValue)
-    public static let decryptCode = Int32(ODL_ERR_DECRYPT.rawValue)
+    public static let cancelledCode = Int32(BRW_ERR_CANCELLED.rawValue)
+    public static let outOfMemoryCode = Int32(BRW_ERR_OUT_OF_MEMORY.rawValue)
+    public static let decryptCode = Int32(BRW_ERR_DECRYPT.rawValue)
 }
 
 @inline(__always)
-private func check(_ status: odl_status) throws {
-    guard status == ODL_OK else {
-        throw LLMError(code: Int32(status.rawValue), message: String(cString: odl_last_error()))
+private func check(_ status: brw_status) throws {
+    guard status == BRW_OK else {
+        throw LLMError(code: Int32(status.rawValue), message: String(cString: brw_last_error()))
     }
 }
 
 private func takeString(_ p: UnsafeMutablePointer<CChar>?) -> String {
     guard let p else { return "" }
-    defer { odl_string_free(p) }
+    defer { brw_string_free(p) }
     return String(cString: p)
 }
 
 public enum ComputeDevice {
     case auto, cpu, gpu
-    var raw: odl_device_pref {
+    var raw: brw_device_pref {
         switch self {
-        case .auto: return ODL_DEVICE_AUTO
-        case .cpu: return ODL_DEVICE_CPU
-        case .gpu: return ODL_DEVICE_GPU
+        case .auto: return BRW_DEVICE_AUTO
+        case .cpu: return BRW_DEVICE_CPU
+        case .gpu: return BRW_DEVICE_GPU
         }
     }
 }
@@ -48,10 +48,10 @@ public struct ModelOptions {
     public var memoryBudgetBytes: Int64 = 0
     public init() {}
 
-    var raw: odl_model_params {
-        var p = odl_model_default_params()
+    var raw: brw_model_params {
+        var p = brw_model_default_params()
         p.device = device.raw
-        p.n_gpu_layers = gpuLayers ?? Int32(ODL_GPU_LAYERS_AUTO)
+        p.n_gpu_layers = gpuLayers ?? Int32(BRW_GPU_LAYERS_AUTO)
         p.n_ctx = contextLength
         p.n_threads = threads
         p.memory_budget_bytes = memoryBudgetBytes
@@ -92,8 +92,8 @@ public struct DeviceInfo {
     public let unifiedMemory: Bool
 
     public static func current() throws -> DeviceInfo {
-        var d = odl_device_info()
-        try check(odl_get_device_info(&d))
+        var d = brw_device_info()
+        try check(brw_get_device_info(&d))
         let name = withUnsafePointer(to: d.gpu_name) {
             $0.withMemoryRebound(to: CChar.self, capacity: 128) { String(cString: $0) }
         }
@@ -109,15 +109,15 @@ private final class TokenSink {
     init(_ f: @escaping (String) -> Bool) { onToken = f }
 }
 
-private let tokenTrampoline: odl_token_callback = { piece, user in
+private let tokenTrampoline: brw_token_callback = { piece, user in
     guard let piece, let user else { return true }
     let sink = Unmanaged<TokenSink>.fromOpaque(user).takeUnretainedValue()
     return sink.onToken(String(cString: piece))
 }
 
-/// Runs `body` with a C odl_gen_params whose grammar pointer stays valid.
-private func withGenParams<T>(_ o: GenerationOptions, _ body: (UnsafePointer<odl_gen_params>) throws -> T) rethrows -> T {
-    var p = odl_gen_default_params()
+/// Runs `body` with a C brw_gen_params whose grammar pointer stays valid.
+private func withGenParams<T>(_ o: GenerationOptions, _ body: (UnsafePointer<brw_gen_params>) throws -> T) rethrows -> T {
+    var p = brw_gen_default_params()
     p.max_tokens = o.maxTokens
     p.temperature = o.temperature
     p.top_p = o.topP
@@ -150,26 +150,26 @@ public final class LLM: @unchecked Sendable {
     public init(path: String, options: ModelOptions = ModelOptions()) throws {
         var p = options.raw
         var h: OpaquePointer?
-        try check(odl_model_load(path, &p, &h))
+        try check(brw_model_load(path, &p, &h))
         handle = h!
     }
 
     /// Load a model encrypted with `LLM.encrypt`. Keep `key` in the Keychain.
     public init(encryptedPath: String, key: Data, options: ModelOptions = ModelOptions()) throws {
-        guard key.count == 32 else { throw LLMError(code: Int32(ODL_ERR_INVALID_ARG.rawValue), message: "key must be 32 bytes") }
+        guard key.count == 32 else { throw LLMError(code: Int32(BRW_ERR_INVALID_ARG.rawValue), message: "key must be 32 bytes") }
         var p = options.raw
         var h: OpaquePointer?
         try key.withUnsafeBytes { kb in
-            try check(odl_model_load_encrypted(encryptedPath, kb.bindMemory(to: UInt8.self).baseAddress, &p, &h))
+            try check(brw_model_load_encrypted(encryptedPath, kb.bindMemory(to: UInt8.self).baseAddress, &p, &h))
         }
         handle = h!
     }
 
-    deinit { odl_model_free(handle) }
+    deinit { brw_model_free(handle) }
 
     public var info: ModelInfo {
-        var i = odl_model_info()
-        _ = odl_model_get_info(handle, &i)
+        var i = brw_model_info()
+        _ = brw_model_get_info(handle, &i)
         func str<T>(_ t: T, _ n: Int) -> String {
             withUnsafePointer(to: t) { $0.withMemoryRebound(to: CChar.self, capacity: n) { String(cString: $0) } }
         }
@@ -179,7 +179,7 @@ public final class LLM: @unchecked Sendable {
     }
 
     /// Stop the running task on this model (callable from any thread).
-    public func cancel() { odl_model_cancel(handle) }
+    public func cancel() { brw_model_cancel(handle) }
 
     // MARK: generation
 
@@ -191,9 +191,9 @@ public final class LLM: @unchecked Sendable {
             if let onToken {
                 let sink = Unmanaged.passRetained(TokenSink(onToken))
                 defer { sink.release() }
-                try check(odl_complete(handle, prompt, gp, tokenTrampoline, sink.toOpaque(), &out))
+                try check(brw_complete(handle, prompt, gp, tokenTrampoline, sink.toOpaque(), &out))
             } else {
-                try check(odl_complete(handle, prompt, gp, nil, nil, &out))
+                try check(brw_complete(handle, prompt, gp, nil, nil, &out))
             }
         }
         return takeString(out)
@@ -207,14 +207,14 @@ public final class LLM: @unchecked Sendable {
 
     public func summarize(_ text: String, maxWords: Int32 = 0) throws -> String {
         var out: UnsafeMutablePointer<CChar>?
-        try check(odl_summarize(handle, text, maxWords, &out))
+        try check(brw_summarize(handle, text, maxWords, &out))
         return takeString(out)
     }
 
     /// Returns one of `labels`.
     public func classify(_ text: String, labels: [String]) throws -> String {
         var idx: Int32 = -1
-        try withCStringArray(labels) { try check(odl_classify(handle, text, $0, labels.count, &idx)) }
+        try withCStringArray(labels) { try check(brw_classify(handle, text, $0, labels.count, &idx)) }
         return labels[Int(idx)]
     }
 
@@ -222,7 +222,7 @@ public final class LLM: @unchecked Sendable {
     public func extractJSON(_ text: String, fields: [String] = [], instruction: String? = nil) throws -> String {
         var out: UnsafeMutablePointer<CChar>?
         try withCStringArray(fields.isEmpty ? [""] : fields) { arr in
-            try check(odl_extract_json(handle, text, fields.isEmpty ? nil : arr, fields.count, instruction, &out))
+            try check(brw_extract_json(handle, text, fields.isEmpty ? nil : arr, fields.count, instruction, &out))
         }
         return takeString(out)
     }
@@ -235,21 +235,21 @@ public final class LLM: @unchecked Sendable {
 
     public func translate(_ text: String, to language: String) throws -> String {
         var out: UnsafeMutablePointer<CChar>?
-        try check(odl_translate(handle, text, language, &out))
+        try check(brw_translate(handle, text, language, &out))
         return takeString(out)
     }
 
     public func answer(_ question: String, context: String) throws -> String {
         var out: UnsafeMutablePointer<CChar>?
-        try check(odl_answer(handle, question, context, &out))
+        try check(brw_answer(handle, question, context, &out))
         return takeString(out)
     }
 
     public func embed(_ text: String) throws -> [Float] {
         var dim: Int32 = 0
-        try check(odl_embed(handle, text, nil, 0, &dim))
+        try check(brw_embed(handle, text, nil, 0, &dim))
         var v = [Float](repeating: 0, count: Int(dim))
-        try v.withUnsafeMutableBufferPointer { try check(odl_embed(handle, text, $0.baseAddress, dim, &dim)) }
+        try v.withUnsafeMutableBufferPointer { try check(brw_embed(handle, text, $0.baseAddress, dim, &dim)) }
         return v
     }
 
@@ -295,14 +295,14 @@ public final class LLM: @unchecked Sendable {
     /// 32 random bytes from the OS CSPRNG. Store them in the Keychain.
     public static func generateKey() throws -> Data {
         var k = [UInt8](repeating: 0, count: 32)
-        try check(odl_generate_key(&k))
-        defer { odl_secure_zero(&k, 32) }
+        try check(brw_generate_key(&k))
+        defer { brw_secure_zero(&k, 32) }
         return Data(k)
     }
 
     public static func encrypt(modelAt input: String, to output: String, key: Data) throws {
         try key.withUnsafeBytes { kb in
-            try check(odl_encrypt_model_file(input, output, kb.bindMemory(to: UInt8.self).baseAddress))
+            try check(brw_encrypt_model_file(input, output, kb.bindMemory(to: UInt8.self).baseAddress))
         }
     }
 }
@@ -316,14 +316,14 @@ public final class ChatSession: @unchecked Sendable {
     init(model: LLM, systemPrompt: String?) throws {
         self.model = model
         var h: OpaquePointer?
-        try check(odl_session_create(model.handle, systemPrompt, &h))
+        try check(brw_session_create(model.handle, systemPrompt, &h))
         handle = h!
     }
 
-    deinit { odl_session_free(handle) }
+    deinit { brw_session_free(handle) }
 
-    public func reset() { odl_session_reset(handle) }
-    public func cancel() { odl_session_cancel(handle) }
+    public func reset() { brw_session_reset(handle) }
+    public func cancel() { brw_session_cancel(handle) }
 
     @discardableResult
     public func send(_ message: String, options: GenerationOptions = GenerationOptions(),
@@ -333,9 +333,9 @@ public final class ChatSession: @unchecked Sendable {
             if let onToken {
                 let sink = Unmanaged.passRetained(TokenSink(onToken))
                 defer { sink.release() }
-                try check(odl_session_chat(handle, message, gp, tokenTrampoline, sink.toOpaque(), &out))
+                try check(brw_session_chat(handle, message, gp, tokenTrampoline, sink.toOpaque(), &out))
             } else {
-                try check(odl_session_chat(handle, message, gp, nil, nil, &out))
+                try check(brw_session_chat(handle, message, gp, nil, nil, &out))
             }
         }
         return takeString(out)
@@ -360,9 +360,9 @@ public struct Answer {
     public let sources: [SearchHit]
 }
 
-private func readHits(_ hits: UnsafeMutablePointer<odl_search_hit>?, _ count: Int32) -> [SearchHit] {
+private func readHits(_ hits: UnsafeMutablePointer<brw_search_hit>?, _ count: Int32) -> [SearchHit] {
     guard let hits else { return [] }
-    defer { odl_search_hits_free(hits, count) }
+    defer { brw_search_hits_free(hits, count) }
     return (0..<Int(count)).map { i in
         let h = hits[i]
         return SearchHit(docId: h.doc_id.map { String(cString: $0) } ?? "",
@@ -380,9 +380,9 @@ public final class DocumentIndex: @unchecked Sendable {
     /// - Parameter embedder: an embedding model (e.g. bge-small) or the chat model itself.
     public init(embedder: LLM, chunkChars: Int32 = 800, overlapChars: Int32 = 120) throws {
         self.embedder = embedder
-        var p = odl_index_params(chunk_chars: chunkChars, overlap_chars: overlapChars)
+        var p = brw_index_params(chunk_chars: chunkChars, overlap_chars: overlapChars)
         var h: OpaquePointer?
-        try check(odl_index_create(embedder.handle, &p, &h))
+        try check(brw_index_create(embedder.handle, &p, &h))
         handle = h!
     }
 
@@ -392,45 +392,45 @@ public final class DocumentIndex: @unchecked Sendable {
         var h: OpaquePointer?
         if let key {
             try key.withUnsafeBytes { kb in
-                try check(odl_index_load(embedder.handle, path, kb.bindMemory(to: UInt8.self).baseAddress, &h))
+                try check(brw_index_load(embedder.handle, path, kb.bindMemory(to: UInt8.self).baseAddress, &h))
             }
         } else {
-            try check(odl_index_load(embedder.handle, path, nil, &h))
+            try check(brw_index_load(embedder.handle, path, nil, &h))
         }
         handle = h!
     }
 
-    deinit { odl_index_free(handle) }
+    deinit { brw_index_free(handle) }
 
-    public var count: Int32 { odl_index_count(handle) }
+    public var count: Int32 { brw_index_count(handle) }
 
     /// Adds or replaces a document; returns the number of chunks.
     @discardableResult
     public func add(id: String, text: String) throws -> Int32 {
         var n: Int32 = 0
-        try check(odl_index_add(handle, id, text, &n))
+        try check(brw_index_add(handle, id, text, &n))
         return n
     }
 
     @discardableResult
     public func remove(id: String) throws -> Int32 {
         var n: Int32 = 0
-        try check(odl_index_remove(handle, id, &n))
+        try check(brw_index_remove(handle, id, &n))
         return n
     }
 
     public func search(_ query: String, topK: Int32 = 4) throws -> [SearchHit] {
-        var hits: UnsafeMutablePointer<odl_search_hit>?
+        var hits: UnsafeMutablePointer<brw_search_hit>?
         var n: Int32 = 0
-        try check(odl_index_search(handle, query, topK, &hits, &n))
+        try check(brw_index_search(handle, query, topK, &hits, &n))
         return readHits(hits, n)
     }
 
     public func ask(_ question: String, using llm: LLM, topK: Int32 = 4) throws -> Answer {
         var ans: UnsafeMutablePointer<CChar>?
-        var src: UnsafeMutablePointer<odl_search_hit>?
+        var src: UnsafeMutablePointer<brw_search_hit>?
         var n: Int32 = 0
-        try check(odl_ask(llm.handle, handle, question, topK, &ans, &src, &n))
+        try check(brw_ask(llm.handle, handle, question, topK, &ans, &src, &n))
         return Answer(text: takeString(ans), sources: readHits(src, n))
     }
 
@@ -438,10 +438,10 @@ public final class DocumentIndex: @unchecked Sendable {
     public func save(to path: String, key: Data? = nil) throws {
         if let key {
             try key.withUnsafeBytes { kb in
-                try check(odl_index_save(handle, path, kb.bindMemory(to: UInt8.self).baseAddress))
+                try check(brw_index_save(handle, path, kb.bindMemory(to: UInt8.self).baseAddress))
             }
         } else {
-            try check(odl_index_save(handle, path, nil))
+            try check(brw_index_save(handle, path, nil))
         }
     }
 

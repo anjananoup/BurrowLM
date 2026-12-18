@@ -1,8 +1,8 @@
-// JNI bridge between com.ondevice.llm (Kotlin) and the odl C API.
+// JNI bridge between io.github.anjananoup.burrowlm (Kotlin) and the burrowlm C API.
 
 #include <jni.h>
 
-#include "odl/odl.h"
+#include "burrowlm/burrowlm.h"
 
 #include <string>
 #include <vector>
@@ -55,19 +55,19 @@ jstring to_jstring(JNIEnv * env, const char * s) {
     return env->NewString(u.data(), jsize(u.size()));
 }
 
-// Throws com.ondevice.llm.LLMException(code, message). Returns true if thrown.
-bool throw_if_error(JNIEnv * env, odl_status st) {
-    if (st == ODL_OK) return false;
-    jclass cls = env->FindClass("com/ondevice/llm/LLMException");
+// Throws io.github.anjananoup.burrowlm.LLMException(code, message). Returns true if thrown.
+bool throw_if_error(JNIEnv * env, brw_status st) {
+    if (st == BRW_OK) return false;
+    jclass cls = env->FindClass("io/github/anjananoup/burrowlm/LLMException");
     jmethodID ctor = env->GetMethodID(cls, "<init>", "(ILjava/lang/String;)V");
-    jobject ex = env->NewObject(cls, ctor, jint(st), to_jstring(env, odl_last_error()));
+    jobject ex = env->NewObject(cls, ctor, jint(st), to_jstring(env, brw_last_error()));
     env->Throw(static_cast<jthrowable>(ex));
     return true;
 }
 
 jstring take_string(JNIEnv * env, char * s) {
     jstring j = to_jstring(env, s);
-    odl_string_free(s);
+    brw_string_free(s);
     return j;
 }
 
@@ -87,14 +87,14 @@ bool on_token(const char * piece, void * ud) {
 }
 
 struct GenArgs {
-    odl_gen_params p;
+    brw_gen_params p;
     std::string grammar;
 };
 
 GenArgs make_gen(JNIEnv * env, jint max_tokens, jfloat temp, jfloat top_p, jint top_k, jfloat min_p,
                  jfloat repeat, jint seed, jstring grammar) {
     GenArgs g;
-    g.p = odl_gen_default_params();
+    g.p = brw_gen_default_params();
     g.p.max_tokens = max_tokens;
     g.p.temperature = temp;
     g.p.top_p = top_p;
@@ -121,9 +121,9 @@ std::vector<std::string> to_strings(JNIEnv * env, jobjectArray arr) {
     return v;
 }
 
-odl_model_params make_model_params(jint device, jint gpu_layers, jint n_ctx, jint threads, jlong budget) {
-    odl_model_params p = odl_model_default_params();
-    p.device = odl_device_pref(device);
+brw_model_params make_model_params(jint device, jint gpu_layers, jint n_ctx, jint threads, jlong budget) {
+    brw_model_params p = brw_model_default_params();
+    p.device = brw_device_pref(device);
     p.n_gpu_layers = gpu_layers;
     p.n_ctx = n_ctx;
     p.n_threads = threads;
@@ -131,40 +131,40 @@ odl_model_params make_model_params(jint device, jint gpu_layers, jint n_ctx, jin
     return p;
 }
 
-odl_model *   M(jlong h) { return reinterpret_cast<odl_model *>(h); }
-odl_session * S(jlong h) { return reinterpret_cast<odl_session *>(h); }
+brw_model *   M(jlong h) { return reinterpret_cast<brw_model *>(h); }
+brw_session * S(jlong h) { return reinterpret_cast<brw_session *>(h); }
 
 } // namespace
 
-#define JNI_FN(ret, name) extern "C" JNIEXPORT ret JNICALL Java_com_ondevice_llm_Native_##name
+#define JNI_FN(ret, name) extern "C" JNIEXPORT ret JNICALL Java_io_github_anjananoup_burrowlm_Native_##name
 
 JNI_FN(jlong, modelLoad)(JNIEnv * env, jclass, jstring path, jint device, jint gpu_layers, jint n_ctx, jint threads, jlong budget) {
-    const odl_model_params p = make_model_params(device, gpu_layers, n_ctx, threads, budget);
-    odl_model * m = nullptr;
-    if (throw_if_error(env, odl_model_load(to_utf8(env, path).c_str(), &p, &m))) return 0;
+    const brw_model_params p = make_model_params(device, gpu_layers, n_ctx, threads, budget);
+    brw_model * m = nullptr;
+    if (throw_if_error(env, brw_model_load(to_utf8(env, path).c_str(), &p, &m))) return 0;
     return reinterpret_cast<jlong>(m);
 }
 
 JNI_FN(jlong, modelLoadEncrypted)(JNIEnv * env, jclass, jstring path, jbyteArray key, jint device, jint gpu_layers,
                                   jint n_ctx, jint threads, jlong budget) {
-    if (!key || env->GetArrayLength(key) != 32) { throw_if_error(env, ODL_ERR_INVALID_ARG); return 0; }
+    if (!key || env->GetArrayLength(key) != 32) { throw_if_error(env, BRW_ERR_INVALID_ARG); return 0; }
     uint8_t k[32];
     env->GetByteArrayRegion(key, 0, 32, reinterpret_cast<jbyte *>(k));
-    const odl_model_params p = make_model_params(device, gpu_layers, n_ctx, threads, budget);
-    odl_model * m = nullptr;
-    const odl_status st = odl_model_load_encrypted(to_utf8(env, path).c_str(), k, &p, &m);
-    odl_secure_zero(k, sizeof k);
+    const brw_model_params p = make_model_params(device, gpu_layers, n_ctx, threads, budget);
+    brw_model * m = nullptr;
+    const brw_status st = brw_model_load_encrypted(to_utf8(env, path).c_str(), k, &p, &m);
+    brw_secure_zero(k, sizeof k);
     if (throw_if_error(env, st)) return 0;
     return reinterpret_cast<jlong>(m);
 }
 
-JNI_FN(void, modelFree)(JNIEnv *, jclass, jlong h) { odl_model_free(M(h)); }
-JNI_FN(void, modelCancel)(JNIEnv *, jclass, jlong h) { odl_model_cancel(M(h)); }
+JNI_FN(void, modelFree)(JNIEnv *, jclass, jlong h) { brw_model_free(M(h)); }
+JNI_FN(void, modelCancel)(JNIEnv *, jclass, jlong h) { brw_model_cancel(M(h)); }
 
 // [nLayers, nGpuLayers, nCtx, nCtxTrain, nEmbd], plus name/arch via separate calls
 JNI_FN(jlongArray, modelInfoInts)(JNIEnv * env, jclass, jlong h) {
-    odl_model_info i;
-    odl_model_get_info(M(h), &i);
+    brw_model_info i;
+    brw_model_get_info(M(h), &i);
     const jlong v[] = {i.n_params, i.size_bytes, i.n_layers, i.n_gpu_layers, i.n_ctx, i.n_ctx_train, i.n_embd};
     jlongArray arr = env->NewLongArray(7);
     env->SetLongArrayRegion(arr, 0, 7, v);
@@ -172,14 +172,14 @@ JNI_FN(jlongArray, modelInfoInts)(JNIEnv * env, jclass, jlong h) {
 }
 
 JNI_FN(jstring, modelInfoName)(JNIEnv * env, jclass, jlong h) {
-    odl_model_info i;
-    odl_model_get_info(M(h), &i);
+    brw_model_info i;
+    brw_model_get_info(M(h), &i);
     return to_jstring(env, i.name);
 }
 
 JNI_FN(jstring, modelInfoArch)(JNIEnv * env, jclass, jlong h) {
-    odl_model_info i;
-    odl_model_get_info(M(h), &i);
+    brw_model_info i;
+    brw_model_get_info(M(h), &i);
     return to_jstring(env, i.architecture);
 }
 
@@ -189,22 +189,22 @@ JNI_FN(jstring, complete)(JNIEnv * env, jclass, jlong h, jstring prompt, jint ma
     Callback cb{env, callback, nullptr};
     if (callback) cb.mid = env->GetMethodID(env->GetObjectClass(callback), "onToken", "(Ljava/lang/String;)Z");
     char * out = nullptr;
-    const odl_status st = odl_complete(M(h), to_utf8(env, prompt).c_str(), &g.p, callback ? on_token : nullptr, &cb, &out);
-    if (env->ExceptionCheck()) { odl_string_free(out); return nullptr; }
+    const brw_status st = brw_complete(M(h), to_utf8(env, prompt).c_str(), &g.p, callback ? on_token : nullptr, &cb, &out);
+    if (env->ExceptionCheck()) { brw_string_free(out); return nullptr; }
     if (throw_if_error(env, st)) return nullptr;
     return take_string(env, out);
 }
 
 JNI_FN(jlong, sessionCreate)(JNIEnv * env, jclass, jlong h, jstring system) {
-    odl_session * s = nullptr;
+    brw_session * s = nullptr;
     const std::string sys = to_utf8(env, system);
-    if (throw_if_error(env, odl_session_create(M(h), system ? sys.c_str() : nullptr, &s))) return 0;
+    if (throw_if_error(env, brw_session_create(M(h), system ? sys.c_str() : nullptr, &s))) return 0;
     return reinterpret_cast<jlong>(s);
 }
 
-JNI_FN(void, sessionFree)(JNIEnv *, jclass, jlong s) { odl_session_free(S(s)); }
-JNI_FN(void, sessionReset)(JNIEnv *, jclass, jlong s) { odl_session_reset(S(s)); }
-JNI_FN(void, sessionCancel)(JNIEnv *, jclass, jlong s) { odl_session_cancel(S(s)); }
+JNI_FN(void, sessionFree)(JNIEnv *, jclass, jlong s) { brw_session_free(S(s)); }
+JNI_FN(void, sessionReset)(JNIEnv *, jclass, jlong s) { brw_session_reset(S(s)); }
+JNI_FN(void, sessionCancel)(JNIEnv *, jclass, jlong s) { brw_session_cancel(S(s)); }
 
 JNI_FN(jstring, sessionChat)(JNIEnv * env, jclass, jlong s, jstring msg, jint max_tokens, jfloat temp, jfloat top_p,
                              jint top_k, jfloat min_p, jfloat repeat, jint seed, jstring grammar, jobject callback) {
@@ -212,15 +212,15 @@ JNI_FN(jstring, sessionChat)(JNIEnv * env, jclass, jlong s, jstring msg, jint ma
     Callback cb{env, callback, nullptr};
     if (callback) cb.mid = env->GetMethodID(env->GetObjectClass(callback), "onToken", "(Ljava/lang/String;)Z");
     char * out = nullptr;
-    const odl_status st = odl_session_chat(S(s), to_utf8(env, msg).c_str(), &g.p, callback ? on_token : nullptr, &cb, &out);
-    if (env->ExceptionCheck()) { odl_string_free(out); return nullptr; }
+    const brw_status st = brw_session_chat(S(s), to_utf8(env, msg).c_str(), &g.p, callback ? on_token : nullptr, &cb, &out);
+    if (env->ExceptionCheck()) { brw_string_free(out); return nullptr; }
     if (throw_if_error(env, st)) return nullptr;
     return take_string(env, out);
 }
 
 JNI_FN(jstring, summarize)(JNIEnv * env, jclass, jlong h, jstring text, jint max_words) {
     char * out = nullptr;
-    if (throw_if_error(env, odl_summarize(M(h), to_utf8(env, text).c_str(), max_words, &out))) return nullptr;
+    if (throw_if_error(env, brw_summarize(M(h), to_utf8(env, text).c_str(), max_words, &out))) return nullptr;
     return take_string(env, out);
 }
 
@@ -229,7 +229,7 @@ JNI_FN(jint, classify)(JNIEnv * env, jclass, jlong h, jstring text, jobjectArray
     std::vector<const char *> c;
     for (const auto & s : v) c.push_back(s.c_str());
     int32_t idx = -1;
-    if (throw_if_error(env, odl_classify(M(h), to_utf8(env, text).c_str(), c.data(), c.size(), &idx))) return -1;
+    if (throw_if_error(env, brw_classify(M(h), to_utf8(env, text).c_str(), c.data(), c.size(), &idx))) return -1;
     return idx;
 }
 
@@ -239,29 +239,29 @@ JNI_FN(jstring, extractJson)(JNIEnv * env, jclass, jlong h, jstring text, jobjec
     for (const auto & s : v) c.push_back(s.c_str());
     const std::string instr = to_utf8(env, instruction);
     char * out = nullptr;
-    if (throw_if_error(env, odl_extract_json(M(h), to_utf8(env, text).c_str(), c.empty() ? nullptr : c.data(), c.size(),
+    if (throw_if_error(env, brw_extract_json(M(h), to_utf8(env, text).c_str(), c.empty() ? nullptr : c.data(), c.size(),
                                              instruction ? instr.c_str() : nullptr, &out))) return nullptr;
     return take_string(env, out);
 }
 
 JNI_FN(jstring, translate)(JNIEnv * env, jclass, jlong h, jstring text, jstring lang) {
     char * out = nullptr;
-    if (throw_if_error(env, odl_translate(M(h), to_utf8(env, text).c_str(), to_utf8(env, lang).c_str(), &out))) return nullptr;
+    if (throw_if_error(env, brw_translate(M(h), to_utf8(env, text).c_str(), to_utf8(env, lang).c_str(), &out))) return nullptr;
     return take_string(env, out);
 }
 
 JNI_FN(jstring, answer)(JNIEnv * env, jclass, jlong h, jstring q, jstring ctx) {
     char * out = nullptr;
-    if (throw_if_error(env, odl_answer(M(h), to_utf8(env, q).c_str(), to_utf8(env, ctx).c_str(), &out))) return nullptr;
+    if (throw_if_error(env, brw_answer(M(h), to_utf8(env, q).c_str(), to_utf8(env, ctx).c_str(), &out))) return nullptr;
     return take_string(env, out);
 }
 
 JNI_FN(jfloatArray, embed)(JNIEnv * env, jclass, jlong h, jstring text) {
     const std::string t = to_utf8(env, text);
     int32_t dim = 0;
-    if (throw_if_error(env, odl_embed(M(h), t.c_str(), nullptr, 0, &dim))) return nullptr;
+    if (throw_if_error(env, brw_embed(M(h), t.c_str(), nullptr, 0, &dim))) return nullptr;
     std::vector<float> v(static_cast<size_t>(dim));
-    if (throw_if_error(env, odl_embed(M(h), t.c_str(), v.data(), dim, &dim))) return nullptr;
+    if (throw_if_error(env, brw_embed(M(h), t.c_str(), v.data(), dim, &dim))) return nullptr;
     jfloatArray arr = env->NewFloatArray(dim);
     env->SetFloatArrayRegion(arr, 0, dim, v.data());
     return arr;
@@ -269,26 +269,26 @@ JNI_FN(jfloatArray, embed)(JNIEnv * env, jclass, jlong h, jstring text) {
 
 JNI_FN(jbyteArray, generateKey)(JNIEnv * env, jclass) {
     uint8_t k[32];
-    if (throw_if_error(env, odl_generate_key(k))) return nullptr;
+    if (throw_if_error(env, brw_generate_key(k))) return nullptr;
     jbyteArray arr = env->NewByteArray(32);
     env->SetByteArrayRegion(arr, 0, 32, reinterpret_cast<jbyte *>(k));
-    odl_secure_zero(k, sizeof k);
+    brw_secure_zero(k, sizeof k);
     return arr;
 }
 
 JNI_FN(void, encryptModel)(JNIEnv * env, jclass, jstring in, jstring out, jbyteArray key) {
-    if (!key || env->GetArrayLength(key) != 32) { throw_if_error(env, ODL_ERR_INVALID_ARG); return; }
+    if (!key || env->GetArrayLength(key) != 32) { throw_if_error(env, BRW_ERR_INVALID_ARG); return; }
     uint8_t k[32];
     env->GetByteArrayRegion(key, 0, 32, reinterpret_cast<jbyte *>(k));
-    const odl_status st = odl_encrypt_model_file(to_utf8(env, in).c_str(), to_utf8(env, out).c_str(), k);
-    odl_secure_zero(k, sizeof k);
+    const brw_status st = brw_encrypt_model_file(to_utf8(env, in).c_str(), to_utf8(env, out).c_str(), k);
+    brw_secure_zero(k, sizeof k);
     throw_if_error(env, st);
 }
 
 // [ramTotal, ramAvailable, gpuCount, vramTotal, vramFree, unified(0/1)]
 JNI_FN(jlongArray, deviceInfo)(JNIEnv * env, jclass) {
-    odl_device_info d;
-    if (throw_if_error(env, odl_get_device_info(&d))) return nullptr;
+    brw_device_info d;
+    if (throw_if_error(env, brw_get_device_info(&d))) return nullptr;
     const jlong v[] = {d.ram_total_bytes, d.ram_available_bytes, d.gpu_count, d.vram_total_bytes, d.vram_free_bytes,
                        d.gpu_unified_memory ? 1 : 0};
     jlongArray arr = env->NewLongArray(6);
@@ -296,15 +296,15 @@ JNI_FN(jlongArray, deviceInfo)(JNIEnv * env, jclass) {
     return arr;
 }
 
-JNI_FN(void, setLogLevel)(JNIEnv *, jclass, jint level) { odl_set_log_level(level); }
+JNI_FN(void, setLogLevel)(JNIEnv *, jclass, jint level) { brw_set_log_level(level); }
 
 // ---- document index -----------------------------------------------------------
 
 namespace {
-odl_index * I(jlong h) { return reinterpret_cast<odl_index *>(h); }
+brw_index * I(jlong h) { return reinterpret_cast<brw_index *>(h); }
 
-jobjectArray make_hits(JNIEnv * env, odl_search_hit * hits, int32_t n) {
-    jclass cls = env->FindClass("com/ondevice/llm/SearchHit");
+jobjectArray make_hits(JNIEnv * env, brw_search_hit * hits, int32_t n) {
+    jclass cls = env->FindClass("io/github/anjananoup/burrowlm/SearchHit");
     jmethodID ctor = env->GetMethodID(cls, "<init>", "(Ljava/lang/String;Ljava/lang/String;IF)V");
     jobjectArray arr = env->NewObjectArray(n, cls, nullptr);
     for (int32_t i = 0; i < n; ++i) {
@@ -315,7 +315,7 @@ jobjectArray make_hits(JNIEnv * env, odl_search_hit * hits, int32_t n) {
         env->DeleteLocalRef(id);
         env->DeleteLocalRef(text);
     }
-    odl_search_hits_free(hits, n);
+    brw_search_hits_free(hits, n);
     return arr;
 }
 
@@ -328,62 +328,62 @@ bool read_key(JNIEnv * env, jbyteArray key, uint8_t out[32]) {
 } // namespace
 
 JNI_FN(jlong, indexCreate)(JNIEnv * env, jclass, jlong embedder, jint chunk, jint overlap) {
-    odl_index_params p{chunk, overlap};
-    odl_index * idx = nullptr;
-    if (throw_if_error(env, odl_index_create(M(embedder), &p, &idx))) return 0;
+    brw_index_params p{chunk, overlap};
+    brw_index * idx = nullptr;
+    if (throw_if_error(env, brw_index_create(M(embedder), &p, &idx))) return 0;
     return reinterpret_cast<jlong>(idx);
 }
 
 JNI_FN(jlong, indexLoad)(JNIEnv * env, jclass, jlong embedder, jstring path, jbyteArray key) {
     uint8_t k[32];
     const bool has_key = read_key(env, key, k);
-    if (key && !has_key) { throw_if_error(env, ODL_ERR_INVALID_ARG); return 0; }
-    odl_index * idx = nullptr;
-    const odl_status st = odl_index_load(M(embedder), to_utf8(env, path).c_str(), has_key ? k : nullptr, &idx);
-    odl_secure_zero(k, sizeof k);
+    if (key && !has_key) { throw_if_error(env, BRW_ERR_INVALID_ARG); return 0; }
+    brw_index * idx = nullptr;
+    const brw_status st = brw_index_load(M(embedder), to_utf8(env, path).c_str(), has_key ? k : nullptr, &idx);
+    brw_secure_zero(k, sizeof k);
     if (throw_if_error(env, st)) return 0;
     return reinterpret_cast<jlong>(idx);
 }
 
-JNI_FN(void, indexFree)(JNIEnv *, jclass, jlong idx) { odl_index_free(I(idx)); }
-JNI_FN(jint, indexCount)(JNIEnv *, jclass, jlong idx) { return odl_index_count(I(idx)); }
+JNI_FN(void, indexFree)(JNIEnv *, jclass, jlong idx) { brw_index_free(I(idx)); }
+JNI_FN(jint, indexCount)(JNIEnv *, jclass, jlong idx) { return brw_index_count(I(idx)); }
 
 JNI_FN(jint, indexAdd)(JNIEnv * env, jclass, jlong idx, jstring id, jstring text) {
     int32_t n = 0;
-    throw_if_error(env, odl_index_add(I(idx), to_utf8(env, id).c_str(), to_utf8(env, text).c_str(), &n));
+    throw_if_error(env, brw_index_add(I(idx), to_utf8(env, id).c_str(), to_utf8(env, text).c_str(), &n));
     return n;
 }
 
 JNI_FN(jint, indexRemove)(JNIEnv * env, jclass, jlong idx, jstring id) {
     int32_t n = 0;
-    throw_if_error(env, odl_index_remove(I(idx), to_utf8(env, id).c_str(), &n));
+    throw_if_error(env, brw_index_remove(I(idx), to_utf8(env, id).c_str(), &n));
     return n;
 }
 
 JNI_FN(jobjectArray, indexSearch)(JNIEnv * env, jclass, jlong idx, jstring query, jint top_k) {
-    odl_search_hit * hits = nullptr;
+    brw_search_hit * hits = nullptr;
     int32_t n = 0;
-    if (throw_if_error(env, odl_index_search(I(idx), to_utf8(env, query).c_str(), top_k, &hits, &n))) return nullptr;
+    if (throw_if_error(env, brw_index_search(I(idx), to_utf8(env, query).c_str(), top_k, &hits, &n))) return nullptr;
     return make_hits(env, hits, n);
 }
 
 JNI_FN(jobject, indexAsk)(JNIEnv * env, jclass, jlong llm, jlong idx, jstring question, jint top_k) {
     char * ans = nullptr;
-    odl_search_hit * src = nullptr;
+    brw_search_hit * src = nullptr;
     int32_t n = 0;
-    if (throw_if_error(env, odl_ask(M(llm), I(idx), to_utf8(env, question).c_str(), top_k, &ans, &src, &n))) return nullptr;
+    if (throw_if_error(env, brw_ask(M(llm), I(idx), to_utf8(env, question).c_str(), top_k, &ans, &src, &n))) return nullptr;
     jstring text = take_string(env, ans);
     jobjectArray hits = make_hits(env, src, n);
-    jclass cls = env->FindClass("com/ondevice/llm/Answer");
-    jmethodID ctor = env->GetMethodID(cls, "<init>", "(Ljava/lang/String;[Lcom/ondevice/llm/SearchHit;)V");
+    jclass cls = env->FindClass("io/github/anjananoup/burrowlm/Answer");
+    jmethodID ctor = env->GetMethodID(cls, "<init>", "(Ljava/lang/String;[Lio/github/anjananoup/burrowlm/SearchHit;)V");
     return env->NewObject(cls, ctor, text, hits);
 }
 
 JNI_FN(void, indexSave)(JNIEnv * env, jclass, jlong idx, jstring path, jbyteArray key) {
     uint8_t k[32];
     const bool has_key = read_key(env, key, k);
-    if (key && !has_key) { throw_if_error(env, ODL_ERR_INVALID_ARG); return; }
-    const odl_status st = odl_index_save(I(idx), to_utf8(env, path).c_str(), has_key ? k : nullptr);
-    odl_secure_zero(k, sizeof k);
+    if (key && !has_key) { throw_if_error(env, BRW_ERR_INVALID_ARG); return; }
+    const brw_status st = brw_index_save(I(idx), to_utf8(env, path).c_str(), has_key ? k : nullptr);
+    brw_secure_zero(k, sizeof k);
     throw_if_error(env, st);
 }
