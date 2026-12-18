@@ -1,0 +1,4 @@
+{
+  global: odl_*;
+  local: *;
+};

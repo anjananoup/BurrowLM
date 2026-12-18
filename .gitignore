@@ -1,0 +1,13 @@
+build*/
+*.gguf
+*.odlm
+*.key
+.DS_Store
+.gradle/
+.build/
+bin/
+obj/
+local.properties
+.cxx/
+bindings/swift/OdlCore.xcframework/
+bindings/csharp/OnDeviceLLM/runtimes/
