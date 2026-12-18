@@ -292,6 +292,10 @@ as a second `odl_model` and use it with `odl_embed`.
 On a free account a private repo gets a monthly allowance of free minutes; Windows minutes count 2× and
 macOS 10×. When the allowance runs out, jobs stop. Nothing is billed unless you set a spending limit.
 
-## Third-party
-- llama.cpp / ggml: MIT
-- Monocypher: BSD-2-Clause or CC0
+## License
+
+OnDeviceLLM is released under the [MIT License](LICENSE).
+
+It builds on llama.cpp / ggml (MIT) and Monocypher (BSD-2-Clause / CC0). See
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for their notices, which must accompany redistributed
+binaries. Model weights are not part of this project and have their own licences: check each model you use.

@@ -9,6 +9,8 @@
     <PackageId>OnDeviceLLM</PackageId>
     <Version>0.1.0</Version>
     <Description>Run small open LLMs fully on-device (RAM or VRAM) with task APIs.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/anjananoup/OnDevice-llm</RepositoryUrl>
   </PropertyGroup>
 
   <!-- Native libraries: put scripts/build-windows.ps1 output in runtimes/win-x64/native/odl.dll
