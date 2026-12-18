@@ -6,6 +6,9 @@
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>BurrowLM</RootNamespace>
+    <!-- Not "BurrowLM": Windows file names ignore case, so BurrowLM.dll would be the same file
+         as the native burrowlm.dll that ships next to it. -->
+    <AssemblyName>BurrowLM.Net</AssemblyName>
     <PackageId>BurrowLM</PackageId>
     <Version>0.1.0</Version>
     <Description>Run small open LLMs fully on-device (RAM or VRAM) with task APIs.</Description>
