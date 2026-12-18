@@ -9,6 +9,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+if [[ -z "$SDK" && -d /opt/android-sdk ]]; then SDK=/opt/android-sdk; fi
 if [[ -z "$SDK" ]]; then
   echo "Set ANDROID_HOME to your Android SDK" >&2
   exit 1
