@@ -1,0 +1,102 @@
+# Windows and Apple builds. Manual only (Actions tab > "Platforms" > Run workflow),
+# because Windows minutes count 2x and macOS minutes 10x against the free
+# allowance of a private repository. Rough cost per run:
+#   windows: ~15 min real = ~30 counted minutes
+#   apple:   ~20 min real = ~200 counted minutes
+name: Platforms
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Which platform to build
+        type: choice
+        options: [windows, apple, both]
+        default: windows
+      run_model_tests:
+        description: Also download a 0.5B test model and run the end-to-end tests
+        type: boolean
+        default: false
+
+env:
+  QWEN_URL: https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf
+
+jobs:
+  windows:
+    if: inputs.target == 'windows' || inputs.target == 'both'
+    name: Windows x64 (odl.dll)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build odl.dll (CPU)
+        shell: pwsh
+        run: ./scripts/build-windows.ps1 -Backend cpu -Arch x64
+
+      - name: Unit tests
+        run: build-win-x64-cpu\Release\odl-tests.exe
+
+      - name: End-to-end tests with a model
+        if: inputs.run_model_tests
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force models | Out-Null
+          Invoke-WebRequest -Uri $env:QWEN_URL -OutFile models\qwen0.5b.gguf
+          $env:ODL_TEST_MODEL = "$PWD\models\qwen0.5b.gguf"
+          build-win-x64-cpu\Release\odl-tests.exe
+          dotnet build -c Release bindings\csharp\OnDeviceLLM.Smoke
+          Copy-Item build-win-x64-cpu\Release\odl.dll bindings\csharp\OnDeviceLLM.Smoke\bin\Release\net8.0\
+          dotnet bindings\csharp\OnDeviceLLM.Smoke\bin\Release\net8.0\OnDeviceLLM.Smoke.dll models\qwen0.5b.gguf
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: odl-windows-x64
+          path: |
+            build-win-x64-cpu/Release/odl.dll
+            build-win-x64-cpu/Release/odl-cli.exe
+          retention-days: 14
+
+  apple:
+    if: inputs.target == 'apple' || inputs.target == 'both'
+    name: iOS + macOS (XCFramework, Swift package)
+    runs-on: macos-14
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: brew install ninja || true
+
+      - name: Build OdlCore.xcframework (iOS device, iOS simulator, macOS)
+        run: ./scripts/build-apple.sh
+
+      - name: Compile Swift package for macOS
+        working-directory: bindings/swift
+        run: swift build -c release
+
+      - name: Compile Swift package for iOS
+        working-directory: bindings/swift
+        run: xcodebuild -scheme OnDeviceLLM -destination 'generic/platform=iOS' -quiet build
+
+      - name: Native macOS unit tests
+        run: |
+          cmake -S . -B build-macos -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-macos -j
+          ./build-macos/odl-tests
+
+      - name: End-to-end tests with a model (Metal GPU)
+        if: inputs.run_model_tests
+        run: |
+          mkdir -p models
+          curl -fsSL -o models/qwen0.5b.gguf "$QWEN_URL"
+          ODL_TEST_MODEL="$PWD/models/qwen0.5b.gguf" ./build-macos/odl-tests
+
+      - name: Zip XCFramework
+        run: cd bindings/swift && zip -qr OdlCore.xcframework.zip OdlCore.xcframework
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OdlCore-xcframework
+          path: bindings/swift/OdlCore.xcframework.zip
+          retention-days: 14

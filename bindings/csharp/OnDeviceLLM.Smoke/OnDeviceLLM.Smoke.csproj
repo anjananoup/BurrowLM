@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- End-to-end check of the C# binding against a real model:
+       dotnet run -c Release (args: model.gguf [embedder.gguf])
+       The native library (odl.dll / libodl.so / libodl.dylib) must be next to the
+       built program or on the library search path. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\OnDeviceLLM\OnDeviceLLM.csproj" />
+  </ItemGroup>
+</Project>

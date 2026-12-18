@@ -12,6 +12,8 @@ It is built on [llama.cpp](https://github.com/ggml-org/llama.cpp) and ships bind
   model returns a clean error instead of the app being killed.
 - **Reliable task output.** Classification and JSON extraction are grammar-constrained, so results always
   parse.
+- **Search your own documents.** A local document index ("RAG") lets you add files, search them by
+  meaning, and answer questions from them with the sources listed. The index can be saved encrypted.
 - **Plain C ABI.** Any language with an FFI can use it (Flutter, React Native and Unity bindings are possible later).
 
 ```
@@ -73,6 +75,7 @@ odl-cli translate -m model.gguf "Good morning" Spanish
 odl-cli answer    -m model.gguf "When does it open?" "The office opens in March."
 odl-cli chat      -m model.gguf --system "You are a helpful assistant"
 odl-cli embed     -m model.gguf "some text"
+odl-cli ask       -m model.gguf --embed bge-small.gguf "How much is express shipping?" faq.txt policy.md
 ```
 
 ## Using the library
@@ -158,10 +161,35 @@ chat.Send("Hello!", onToken: piece => { Console.Write(piece); return true; });
 | `odl_translate` | Translation into any language the model knows |
 | `odl_answer` | Answers from supplied context only (for RAG over local documents) |
 | `odl_embed` | L2-normalised sentence embedding (for semantic search and clustering) |
+| `odl_index_*`, `odl_ask` | Local document index: add/remove documents, semantic search, answers with sources, encrypted save/load |
 | `odl_gen_params.grammar` | Your own GBNF grammar for any custom output format |
+
+Chat sessions handle long conversations: when the history no longer fits the context, the oldest
+turns are dropped automatically (the system prompt is kept) and room is always reserved for the reply.
 
 Every call returns an `odl_status`; `odl_last_error()` explains failures. `odl_model_cancel()` and
 `odl_session_cancel()` stop a running generation from any thread.
+
+## Searching your own documents (RAG)
+
+```c
+odl_model *llm, *embedder;                       // embedder: e.g. bge-small (36 MB), or reuse llm
+odl_index *idx;
+odl_index_create(embedder, NULL, &idx);
+odl_index_add(idx, "returns.txt", returns_text, NULL);   // chunked + embedded on device
+odl_index_add(idx, "shipping.txt", shipping_text, NULL);
+
+char *answer; odl_search_hit *src; int32_t n;
+odl_ask(llm, idx, "How much is express shipping?", 4, &answer, &src, &n);
+// answer = "Express delivery costs 9 EUR."; src[0].doc_id = "shipping.txt"
+
+odl_index_save(idx, "docs.odlm", key);           // encrypted at rest
+```
+
+The same API exists in every binding: `DocumentIndex` in Swift, Kotlin and C#. Search is brute-force
+cosine similarity, which is fast for thousands of chunks (a typical app library). A small dedicated
+embedding model such as `bge-small-en-v1.5` gives better search than the chat model and costs only
+~40 MB of RAM. An index remembers which embedder built it and refuses to load with a different one.
 
 ## Memory: RAM vs VRAM
 
@@ -231,10 +259,10 @@ as a second `odl_model` and use it with `odl_embed`.
 
 | Part | Status |
 |---|---|
-| Core library + `odl-cli` (Linux x86-64, CPU) | ✅ built; 49/49 tests pass with Qwen2.5-0.5B (all tasks, chat memory, embeddings, encrypted load, tamper detection) |
+| Core library + `odl-cli` (Linux x86-64, CPU) | ✅ 112/112 tests pass with Qwen2.5-0.5B + bge-small (all tasks, chat memory and history trimming, cancel, embeddings, document index, encrypted model/index, tamper detection) |
 | Kotlin binding + JNI bridge | ✅ JNI bridge run on a desktop JVM against the real model (incl. emoji round-trip) |
 | Android AAR | ✅ built with Gradle 8.14 + NDK 27.2 (arm64-v8a, x86_64, 16 KB page aligned). Not yet run on a phone or emulator. |
-| C# binding | ✅ built with .NET 8 and run on Linux against `libodl.so` (struct layouts, streaming, early stop, errors) |
+| C# binding | ✅ built with .NET 8 and run on Linux against `libodl.so`: `bindings/csharp/OnDeviceLLM.Smoke` passes 11/11 end-to-end checks |
 | Swift binding / iOS xcframework | ⚠️ written but **not compiled**: needs a Mac with Xcode (`scripts/build-apple.sh`) |
 | Windows `odl.dll` | ⚠️ the odl sources and CLI compile for Windows (MinGW cross-compile, no warnings). A full DLL build needs Visual Studio (`scripts/build-windows.ps1`). The Windows code paths have not been run yet. |
 | GPU paths (Metal / Vulkan / CUDA) | ⚠️ untested here (no GPU in the build environment) |
@@ -250,10 +278,19 @@ as a second `odl_model` and use it with `odl_embed`.
 ## Roadmap
 - Fully in-memory encrypted loading on Windows
 - Jinja chat templates for models the built-in template matcher does not know (falls back to ChatML today)
-- Local RAG helper: chunking, embedding store and retrieval on top of `odl_embed` + `odl_answer`
 - Vision models (llama.cpp `mtmd`)
-- CI for all platforms, plus prebuilt AAR / XCFramework / NuGet releases
+- Prebuilt AAR / XCFramework / NuGet releases
 - Optional Flutter and React Native bindings over the same C API
+
+## Continuous integration (GitHub Actions)
+
+| Workflow | When | What | Cost on a private repo |
+|---|---|---|---|
+| `ci.yml` | every push and pull request | Linux build + all tests with real models, C# end-to-end check, Android AAR (downloadable from the run page) | ~15–20 counted minutes |
+| `platforms.yml` | manual only: Actions tab → **Platforms** → **Run workflow** | Windows `odl.dll` and/or iOS + macOS XCFramework and Swift package, optional model tests | Windows ~30, Apple ~200 counted minutes |
+
+On a free account a private repo gets a monthly allowance of free minutes; Windows minutes count 2× and
+macOS 10×. When the allowance runs out, jobs stop. Nothing is billed unless you set a spending limit.
 
 ## Third-party
 - llama.cpp / ggml: MIT

@@ -1,0 +1,96 @@
+# Runs on every push / pull request. Linux runners only, so it is cheap:
+# about 15-20 minutes of your monthly Actions allowance per run.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  QWEN_URL: https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf
+  BGE_URL: https://huggingface.co/CompendiumLabs/bge-small-en-v1.5-gguf/resolve/main/bge-small-en-v1.5-q8_0.gguf
+
+jobs:
+  linux:
+    name: Linux (core, CLI, tests, C#)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build ccache
+
+      - name: Cache test models
+        uses: actions/cache@v4
+        with:
+          path: models
+          key: test-models-v1
+
+      - name: Download test models
+        run: |
+          mkdir -p models
+          [ -f models/qwen0.5b.gguf ] || curl -fsSL -o models/qwen0.5b.gguf "$QWEN_URL"
+          [ -f models/bge-small.gguf ] || curl -fsSL -o models/bge-small.gguf "$BGE_URL"
+
+      - name: Cache compiler output
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-linux-${{ github.sha }}
+          restore-keys: ccache-linux-
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DGGML_NATIVE=OFF
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build
+        run: cmake --build build -j
+
+      - name: Unit + integration tests
+        env:
+          ODL_TEST_MODEL: ${{ github.workspace }}/models/qwen0.5b.gguf
+          ODL_TEST_EMBED_MODEL: ${{ github.workspace }}/models/bge-small.gguf
+        run: ./build/odl-tests
+
+      - name: C# binding end-to-end
+        env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}/build
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+        run: |
+          dotnet run -c Release --project bindings/csharp/OnDeviceLLM.Smoke -- \
+            models/qwen0.5b.gguf models/bge-small.gguf
+
+  android:
+    name: Android AAR
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install NDK and CMake
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "ndk;27.2.12479018" "cmake;3.22.1" > /dev/null
+
+      - name: Build AAR
+        run: ./scripts/build-android.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ondevice-llm-android-aar
+          path: bindings/kotlin/build/outputs/aar/*.aar
+          retention-days: 14
