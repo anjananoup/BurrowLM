@@ -49,6 +49,10 @@ public sealed record GenerationOptions
 public sealed record ModelInfo(string Name, string Architecture, long ParameterCount, long SizeBytes,
                                int Layers, int GpuLayers, int ContextLength, int ContextLengthTrained, int EmbeddingDimension);
 
+public sealed record SearchHit(string DocId, string Text, int ChunkIndex, float Score);
+
+public sealed record Answer(string Text, IReadOnlyList<SearchHit> Sources);
+
 public sealed record DeviceInfo(long RamTotalBytes, long RamAvailableBytes, int GpuCount, string GpuName,
                                 long VramTotalBytes, long VramFreeBytes, bool UnifiedMemory);
 
@@ -324,4 +328,94 @@ public sealed class ChatSession : IDisposable
     }
 
     ~ChatSession() => Dispose();
+}
+
+/// <summary>
+/// Local document index for semantic search and question answering over your own files.
+/// The embedder model must outlive the index. Thread-safe.
+/// </summary>
+public sealed class DocumentIndex : IDisposable
+{
+    private readonly LLM _embedder;
+    private IntPtr _handle;
+
+    private DocumentIndex(LLM embedder, IntPtr handle) { _embedder = embedder; _handle = handle; }
+
+    private IntPtr Handle => _handle != IntPtr.Zero ? _handle : throw new ObjectDisposedException(nameof(DocumentIndex));
+
+    /// <param name="embedder">An embedding model (e.g. bge-small) or the chat model itself.</param>
+    public static DocumentIndex Create(LLM embedder, int chunkChars = 800, int overlapChars = 120)
+    {
+        var p = new Native.IndexParams { ChunkChars = chunkChars, OverlapChars = overlapChars };
+        Interop.Check(Native.odl_index_create(embedder.Handle, in p, out var h));
+        return new DocumentIndex(embedder, h);
+    }
+
+    /// <summary>Load an index saved with <see cref="Save"/>. Pass the key if it was saved encrypted.</summary>
+    public static DocumentIndex Load(LLM embedder, string path, byte[]? key = null)
+    {
+        Interop.Check(Native.odl_index_load(embedder.Handle, path, key, out var h));
+        return new DocumentIndex(embedder, h);
+    }
+
+    public int Count => Native.odl_index_count(Handle);
+
+    /// <summary>Adds or replaces a document. Returns the number of chunks.</summary>
+    public int Add(string docId, string text)
+    {
+        Interop.Check(Native.odl_index_add(Handle, docId, text, out int n));
+        return n;
+    }
+
+    public int Remove(string docId)
+    {
+        Interop.Check(Native.odl_index_remove(Handle, docId, out int n));
+        return n;
+    }
+
+    public IReadOnlyList<SearchHit> Search(string query, int topK = 4)
+    {
+        Interop.Check(Native.odl_index_search(Handle, query, topK, out var hits, out int count));
+        return ReadHits(hits, count);
+    }
+
+    /// <summary>Retrieve the best chunks and answer from them with <paramref name="llm"/>.</summary>
+    public Answer Ask(LLM llm, string question, int topK = 4)
+    {
+        Interop.Check(Native.odl_ask(llm.Handle, Handle, question, topK, out var ans, out var src, out int n));
+        return new Answer(Interop.Take(ans), ReadHits(src, n));
+    }
+
+    public Task<int> AddAsync(string docId, string text) => Task.Run(() => Add(docId, text));
+    public Task<IReadOnlyList<SearchHit>> SearchAsync(string query, int topK = 4) => Task.Run(() => Search(query, topK));
+    public Task<Answer> AskAsync(LLM llm, string question, int topK = 4) => Task.Run(() => Ask(llm, question, topK));
+
+    /// <summary>Save to disk; with a key the file is encrypted.</summary>
+    public void Save(string path, byte[]? key = null) => Interop.Check(Native.odl_index_save(Handle, path, key));
+
+    private static unsafe IReadOnlyList<SearchHit> ReadHits(IntPtr hits, int count)
+    {
+        var list = new List<SearchHit>(count);
+        try
+        {
+            var p = (Native.SearchHit*)hits;
+            for (int i = 0; i < count; i++)
+            {
+                list.Add(new SearchHit(Marshal.PtrToStringUTF8(p[i].DocId) ?? "", Marshal.PtrToStringUTF8(p[i].Text) ?? "",
+                                       p[i].ChunkIndex, p[i].Score));
+            }
+        }
+        finally { Native.odl_search_hits_free(hits, count); }
+        return list;
+    }
+
+    public void Dispose()
+    {
+        var h = Interlocked.Exchange(ref _handle, IntPtr.Zero);
+        if (h != IntPtr.Zero) Native.odl_index_free(h);
+        GC.KeepAlive(_embedder);
+        GC.SuppressFinalize(this);
+    }
+
+    ~DocumentIndex() => Dispose();
 }

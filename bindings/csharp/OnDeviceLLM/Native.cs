@@ -59,6 +59,22 @@ internal static unsafe class Native
         public fixed byte GpuName[128];
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SearchHit
+    {
+        public IntPtr DocId;
+        public IntPtr Text;
+        public int ChunkIndex;
+        public float Score;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct IndexParams
+    {
+        public int ChunkChars;
+        public int OverlapChars;
+    }
+
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate byte TokenCallback(IntPtr piece, IntPtr userData);
 
@@ -107,6 +123,27 @@ internal static unsafe class Native
                                           [MarshalAs(UnmanagedType.LPUTF8Str)] string context, out IntPtr result);
     [DllImport(Lib)]
     internal static extern int odl_embed(IntPtr model, [MarshalAs(UnmanagedType.LPUTF8Str)] string text, float[]? vec, int capacity, out int dim);
+
+    [DllImport(Lib)] internal static extern IndexParams odl_index_default_params();
+    [DllImport(Lib)] internal static extern int odl_index_create(IntPtr embedder, in IndexParams p, out IntPtr index);
+    [DllImport(Lib)] internal static extern void odl_index_free(IntPtr index);
+    [DllImport(Lib)]
+    internal static extern int odl_index_add(IntPtr index, [MarshalAs(UnmanagedType.LPUTF8Str)] string docId,
+                                             [MarshalAs(UnmanagedType.LPUTF8Str)] string text, out int chunks);
+    [DllImport(Lib)]
+    internal static extern int odl_index_remove(IntPtr index, [MarshalAs(UnmanagedType.LPUTF8Str)] string docId, out int removed);
+    [DllImport(Lib)] internal static extern int odl_index_count(IntPtr index);
+    [DllImport(Lib)]
+    internal static extern int odl_index_search(IntPtr index, [MarshalAs(UnmanagedType.LPUTF8Str)] string query, int topK,
+                                                out IntPtr hits, out int count);
+    [DllImport(Lib)] internal static extern void odl_search_hits_free(IntPtr hits, int count);
+    [DllImport(Lib)]
+    internal static extern int odl_index_save(IntPtr index, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, byte[]? key);
+    [DllImport(Lib)]
+    internal static extern int odl_index_load(IntPtr embedder, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, byte[]? key, out IntPtr index);
+    [DllImport(Lib)]
+    internal static extern int odl_ask(IntPtr llm, IntPtr index, [MarshalAs(UnmanagedType.LPUTF8Str)] string question, int topK,
+                                       out IntPtr answer, out IntPtr sources, out int nSources);
 
     [DllImport(Lib)] internal static extern int odl_generate_key(byte[] key);
     [DllImport(Lib)]

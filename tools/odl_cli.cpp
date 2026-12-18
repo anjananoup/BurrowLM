@@ -12,6 +12,7 @@
 //   odl-cli translate -m model.gguf "text" French
 //   odl-cli answer    -m model.gguf "question" "context"
 //   odl-cli embed     -m model.gguf "text"
+//   odl-cli ask       -m model.gguf [--embed embedder.gguf] "question" doc1.txt doc2.md ...
 // Common options: --cpu  --ctx N  --verbose
 
 #include "odl/odl.h"
@@ -54,11 +55,11 @@ static bool print_piece(const char * piece, void *) {
 
 int main(int argc, char ** argv) {
     if (argc < 2) {
-        fprintf(stderr, "usage: %s <device|keygen|encrypt|info|chat|complete|summarize|classify|extract|translate|answer|embed> ...\n", argv[0]);
+        fprintf(stderr, "usage: %s <device|keygen|encrypt|info|chat|complete|summarize|classify|extract|translate|answer|embed|ask> ...\n", argv[0]);
         return 2;
     }
     const std::string cmd = argv[1];
-    std::string model_path, key_file, system_prompt;
+    std::string model_path, key_file, system_prompt, embed_path;
     std::vector<std::string> pos;
     odl_model_params mp = odl_model_default_params();
     for (int i = 2; i < argc; ++i) {
@@ -66,6 +67,7 @@ int main(int argc, char ** argv) {
         if (a == "-m" && i + 1 < argc) model_path = argv[++i];
         else if (a == "--key-file" && i + 1 < argc) key_file = argv[++i];
         else if (a == "--system" && i + 1 < argc) system_prompt = argv[++i];
+        else if (a == "--embed" && i + 1 < argc) embed_path = argv[++i];
         else if (a == "--ctx" && i + 1 < argc) mp.n_ctx = atoi(argv[++i]);
         else if (a == "--cpu") mp.device = ODL_DEVICE_CPU;
         else if (a == "--verbose") odl_set_log_level(3);
@@ -180,6 +182,30 @@ int main(int argc, char ** argv) {
             for (int i = 0; i < std::min(dim, 8); ++i) printf("%s%.4f", i ? ", " : "", v[size_t(i)]);
             printf(", ...]\n");
         }
+    } else if (cmd == "ask") {
+        need(2, "ask -m model [--embed embedder.gguf] \"question\" file1 [file2 ...]");
+        odl_model * emb = model;
+        if (!embed_path.empty() && odl_model_load(embed_path.c_str(), &mp, &emb) != ODL_OK) return die("load embedder");
+        odl_index * idx = nullptr;
+        if (odl_index_create(emb, nullptr, &idx) != ODL_OK) return die("index");
+        for (size_t i = 1; i < pos.size(); ++i) {
+            std::ifstream f(pos[i], std::ios::binary);
+            if (!f) { fprintf(stderr, "cannot read %s\n", pos[i].c_str()); continue; }
+            std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            int32_t n = 0;
+            if (odl_index_add(idx, pos[i].c_str(), text.c_str(), &n) != ODL_OK) return die("index add");
+            fprintf(stderr, "indexed %s (%d chunks)\n", pos[i].c_str(), n);
+        }
+        odl_search_hit * src = nullptr;
+        int32_t nsrc = 0;
+        if (odl_ask(model, idx, pos[0].c_str(), 4, &out, &src, &nsrc) != ODL_OK) rc = die("ask");
+        else {
+            printf("%s\n\nsources:\n", out);
+            for (int32_t i = 0; i < nsrc; ++i) printf("  %.3f  %s #%d\n", src[i].score, src[i].doc_id, src[i].chunk_index);
+        }
+        odl_search_hits_free(src, nsrc);
+        odl_index_free(idx);
+        if (emb != model) odl_model_free(emb);
     } else {
         fprintf(stderr, "unknown command: %s\n", cmd.c_str());
         rc = 2;

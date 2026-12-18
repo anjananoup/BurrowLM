@@ -78,6 +78,8 @@ class LLM private constructor(handle: Long) : Closeable {
         return v
     }
 
+    internal fun nativeHandle(): Long = h()
+
     companion object {
         init {
             System.loadLibrary("odl_jni")
@@ -183,6 +185,64 @@ class ChatSession internal constructor(private val model: LLM, handle: Long) : C
     }
 }
 
+class SearchHit(val docId: String, val text: String, val chunkIndex: Int, val score: Float) {
+    override fun toString() = "SearchHit(docId=$docId, chunk=$chunkIndex, score=$score)"
+}
+
+class Answer(val text: String, sources: Array<SearchHit>) {
+    val sources: List<SearchHit> = sources.toList()
+    override fun toString() = "Answer(text=$text, sources=${sources.map { it.docId }})"
+}
+
+/**
+ * Semantic search and question answering over the user's own documents.
+ * [embedder] can be an embedding model (e.g. bge-small) or the chat model;
+ * it must stay open while the index is used. Thread-safe. Calls block.
+ */
+class DocumentIndex private constructor(private val embedder: LLM, handle: Long) : Closeable {
+    @Volatile private var handle: Long = handle
+
+    private fun h(): Long {
+        val v = handle
+        check(v != 0L) { "DocumentIndex is closed" }
+        return v
+    }
+
+    companion object {
+        @JvmStatic @JvmOverloads
+        fun create(embedder: LLM, chunkChars: Int = 800, overlapChars: Int = 120): DocumentIndex =
+            DocumentIndex(embedder, Native.indexCreate(embedder.nativeHandle(), chunkChars, overlapChars))
+
+        /** Load an index saved with [save]; pass the key if it was encrypted. */
+        @JvmStatic @JvmOverloads
+        fun load(embedder: LLM, path: String, key: ByteArray? = null): DocumentIndex =
+            DocumentIndex(embedder, Native.indexLoad(embedder.nativeHandle(), path, key))
+    }
+
+    val count: Int get() = Native.indexCount(h())
+
+    /** Adds or replaces a document; returns the number of chunks. */
+    fun add(docId: String, text: String): Int = Native.indexAdd(h(), docId, text)
+
+    fun remove(docId: String): Int = Native.indexRemove(h(), docId)
+
+    @JvmOverloads
+    fun search(query: String, topK: Int = 4): List<SearchHit> = Native.indexSearch(h(), query, topK).toList()
+
+    @JvmOverloads
+    fun ask(llm: LLM, question: String, topK: Int = 4): Answer = Native.indexAsk(llm.nativeHandle(), h(), question, topK)
+
+    /** Save to disk; with a key (from the Android Keystore) the file is encrypted. */
+    @JvmOverloads
+    fun save(path: String, key: ByteArray? = null) = Native.indexSave(h(), path, key)
+
+    override fun close() {
+        val v = handle
+        handle = 0
+        if (v != 0L) Native.indexFree(v)
+    }
+}
+
 internal object Native {
     @JvmStatic external fun modelLoad(path: String, device: Int, gpuLayers: Int, nCtx: Int, threads: Int, budget: Long): Long
     @JvmStatic external fun modelLoadEncrypted(path: String, key: ByteArray, device: Int, gpuLayers: Int, nCtx: Int, threads: Int, budget: Long): Long
@@ -209,4 +269,13 @@ internal object Native {
     @JvmStatic external fun encryptModel(input: String, output: String, key: ByteArray)
     @JvmStatic external fun deviceInfo(): LongArray
     @JvmStatic external fun setLogLevel(level: Int)
+    @JvmStatic external fun indexCreate(embedder: Long, chunkChars: Int, overlapChars: Int): Long
+    @JvmStatic external fun indexLoad(embedder: Long, path: String, key: ByteArray?): Long
+    @JvmStatic external fun indexFree(idx: Long)
+    @JvmStatic external fun indexCount(idx: Long): Int
+    @JvmStatic external fun indexAdd(idx: Long, docId: String, text: String): Int
+    @JvmStatic external fun indexRemove(idx: Long, docId: String): Int
+    @JvmStatic external fun indexSearch(idx: Long, query: String, topK: Int): Array<SearchHit>
+    @JvmStatic external fun indexAsk(llm: Long, idx: Long, question: String, topK: Int): Answer
+    @JvmStatic external fun indexSave(idx: Long, path: String, key: ByteArray?)
 }

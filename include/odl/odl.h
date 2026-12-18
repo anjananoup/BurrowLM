@@ -237,6 +237,65 @@ ODL_API odl_status odl_embed(odl_model * model, const char * text,
                              float * out_vec, int32_t capacity, int32_t * out_dim);
 
 /* ------------------------------------------------------------------------ */
+/* Local document index (retrieval-augmented generation)                    */
+/* ------------------------------------------------------------------------ */
+/*
+ * Split documents into chunks, embed them with an embedding model (a
+ * dedicated one such as bge-small / nomic-embed, or the chat model itself),
+ * search by meaning and answer questions from the best chunks. Everything
+ * stays on the device; the index can be saved encrypted.
+ *
+ * The embedder model must stay loaded while the index is used. An index is
+ * thread-safe.
+ */
+
+typedef struct odl_index odl_index;
+
+typedef struct odl_index_params {
+    int32_t chunk_chars;    /* target chunk size in bytes; default 800   */
+    int32_t overlap_chars;  /* text repeated between chunks; default 120 */
+} odl_index_params;
+
+typedef struct odl_search_hit {
+    char *  doc_id;
+    char *  text;
+    int32_t chunk_index;    /* position of the chunk inside its document */
+    float   score;          /* cosine similarity, higher is better       */
+} odl_search_hit;
+
+ODL_API odl_index_params odl_index_default_params(void);
+
+ODL_API odl_status odl_index_create(odl_model * embedder, const odl_index_params * params, /* NULL = defaults */
+                                    odl_index ** out_index);
+ODL_API void       odl_index_free(odl_index * index);
+
+/* Add (or replace, if doc_id already exists) a document. */
+ODL_API odl_status odl_index_add(odl_index * index, const char * doc_id, const char * text,
+                                 int32_t * out_chunks /* may be NULL */);
+ODL_API odl_status odl_index_remove(odl_index * index, const char * doc_id, int32_t * out_removed /* may be NULL */);
+ODL_API int32_t    odl_index_count(const odl_index * index); /* number of chunks */
+
+/* Best `top_k` chunks for `query`, highest score first. Free the result with
+ * odl_search_hits_free(). */
+ODL_API odl_status odl_index_search(odl_index * index, const char * query, int32_t top_k,
+                                    odl_search_hit ** out_hits, int32_t * out_count);
+ODL_API void       odl_search_hits_free(odl_search_hit * hits, int32_t count);
+
+/* Save / load. With a key the file is encrypted like models (.odlm format);
+ * pass NULL for a plain file. Loading checks that the embedder matches the
+ * one used to build the index. */
+ODL_API odl_status odl_index_save(odl_index * index, const char * path, const uint8_t key[32] /* may be NULL */);
+ODL_API odl_status odl_index_load(odl_model * embedder, const char * path, const uint8_t key[32] /* may be NULL */,
+                                  odl_index ** out_index);
+
+/* Retrieve the best `top_k` chunks (0 = 4) and answer `question` from them
+ * with `llm` (may be the same model as the embedder). The chunks used can be
+ * returned through out_sources / out_n_sources (both may be NULL). */
+ODL_API odl_status odl_ask(odl_model * llm, odl_index * index, const char * question, int32_t top_k,
+                           char ** out_answer,
+                           odl_search_hit ** out_sources, int32_t * out_n_sources);
+
+/* ------------------------------------------------------------------------ */
 /* Model encryption                                                         */
 /* ------------------------------------------------------------------------ */
 

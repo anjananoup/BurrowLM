@@ -102,12 +102,13 @@ bool random_bytes(uint8_t * out, size_t n) {
 #endif
 }
 
-odl_status encrypt_file(const std::string & in, const std::string & out, const uint8_t key[32]) {
-    FilePtr fin = open_file(in, "rb");
-    if (!fin) return fail(ODL_ERR_IO, "cannot open input file: " + in);
-    const int64_t plain_size = file_size(fin.get());
-    if (plain_size <= 0) return fail(ODL_ERR_IO, "input file is empty: " + in);
+namespace {
 
+// Encrypts plain_size bytes pulled from `read` (which fills exactly n bytes)
+// into a new .odlm file at `out`.
+template <typename Reader>
+odl_status encrypt_stream(Reader && read, int64_t plain_size, const std::string & out, const uint8_t key[32]) {
+    if (plain_size <= 0) return fail(ODL_ERR_INVALID_ARG, "nothing to encrypt");
     FilePtr fout = open_file(out, "wb");
     if (!fout) return fail(ODL_ERR_IO, "cannot create output file: " + out);
 
@@ -128,24 +129,68 @@ odl_status encrypt_file(const std::string & in, const std::string & out, const u
     uint8_t mac[kMac];
     uint8_t ad[kHeader + 1];
     int64_t remaining = plain_size;
+    odl_status st = ODL_OK;
     while (remaining > 0) {
         const size_t n = size_t(remaining < int64_t(kCryptoChunkSize) ? remaining : kCryptoChunkSize);
-        if (fread(plain.data(), 1, n, fin.get()) != n) {
-            crypto_wipe(&ctx, sizeof ctx);
-            return fail(ODL_ERR_IO, "read failed: " + in);
-        }
+        if (!read(plain.data(), n)) { st = fail(ODL_ERR_IO, "read failed while encrypting"); break; }
         remaining -= int64_t(n);
         make_ad(header, remaining == 0, ad);
         crypto_aead_write(&ctx, cipher.data(), mac, ad, sizeof ad, plain.data(), n);
         if (fwrite(cipher.data(), 1, n, fout.get()) != n || fwrite(mac, 1, kMac, fout.get()) != kMac) {
-            crypto_wipe(&ctx, sizeof ctx);
-            return fail(ODL_ERR_IO, "write failed: " + out);
+            st = fail(ODL_ERR_IO, "write failed: " + out);
+            break;
         }
     }
     crypto_wipe(&ctx, sizeof ctx);
     secure_zero(plain.data(), plain.size());
-    if (fflush(fout.get()) != 0) return fail(ODL_ERR_IO, "write failed: " + out);
+    if (st == ODL_OK && fflush(fout.get()) != 0) st = fail(ODL_ERR_IO, "write failed: " + out);
+    return st;
+}
+
+} // namespace
+
+odl_status encrypt_file(const std::string & in, const std::string & out, const uint8_t key[32]) {
+    FilePtr fin = open_file(in, "rb");
+    if (!fin) return fail(ODL_ERR_IO, "cannot open input file: " + in);
+    const int64_t plain_size = file_size(fin.get());
+    if (plain_size <= 0) return fail(ODL_ERR_IO, "input file is empty: " + in);
+    FILE * f = fin.get();
+    return encrypt_stream([f](uint8_t * dst, size_t n) { return fread(dst, 1, n, f) == n; }, plain_size, out, key);
+}
+
+odl_status encrypt_buffer(const std::vector<uint8_t> & data, const std::string & out, const uint8_t key[32]) {
+    size_t off = 0;
+    return encrypt_stream([&](uint8_t * dst, size_t n) {
+        if (off + n > data.size()) return false;
+        memcpy(dst, data.data() + off, n);
+        off += n;
+        return true;
+    }, int64_t(data.size()), out, key);
+}
+
+odl_status write_bytes(const std::string & path, const std::vector<uint8_t> & data) {
+    FilePtr f = open_file(path, "wb");
+    if (!f) return fail(ODL_ERR_IO, "cannot create file: " + path);
+    if (fwrite(data.data(), 1, data.size(), f.get()) != data.size() || fflush(f.get()) != 0) {
+        return fail(ODL_ERR_IO, "write failed: " + path);
+    }
     return ODL_OK;
+}
+
+odl_status read_bytes(const std::string & path, std::vector<uint8_t> & data) {
+    FilePtr f = open_file(path, "rb");
+    if (!f) return fail(ODL_ERR_IO, "cannot open file: " + path);
+    const int64_t n = file_size(f.get());
+    if (n < 0) return fail(ODL_ERR_IO, "cannot read file: " + path);
+    data.resize(size_t(n));
+    if (n > 0 && fread(data.data(), 1, size_t(n), f.get()) != size_t(n)) return fail(ODL_ERR_IO, "read failed: " + path);
+    return ODL_OK;
+}
+
+bool is_encrypted_file(const std::string & path) {
+    FilePtr f = open_file(path, "rb");
+    char magic[4];
+    return f && fread(magic, 1, 4, f.get()) == 4 && memcmp(magic, kMagic, 4) == 0;
 }
 
 odl_status decrypt_file(const std::string & in, const uint8_t key[32], std::vector<uint8_t> & plain) {

@@ -48,7 +48,8 @@ set(ODL_SOURCES
     src/odl.cpp
     src/crypto.cpp
     src/device.cpp
-    src/grammar.cpp)
+    src/grammar.cpp
+    src/rag.cpp)
 
 # Object library so tests can reach internal symbols hidden in the shared lib.
 add_library(odl_obj OBJECT ${ODL_SOURCES})

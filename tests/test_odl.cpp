@@ -90,6 +90,28 @@ static void test_unit() {
 
     odl_device_info d;
     CHECK(odl_get_device_info(&d) == ODL_OK && d.ram_total_bytes > 0);
+
+    // chunker
+    {
+        std::string doc;
+        for (int i = 0; i < 40; ++i) doc += "Sentence number " + std::to_string(i) + " talks about topic " + std::to_string(i % 5) + ". ";
+        auto chunks = odl::chunk_text(doc, 200, 40);
+        CHECK(chunks.size() > 5);
+        bool sizes_ok = true;
+        for (auto & c : chunks) if (c.size() > 200 + 40 + 2 || c.empty()) sizes_ok = false;
+        CHECK(sizes_ok);
+        CHECK(chunks.front().rfind("Sentence number 0", 0) == 0);
+        CHECK(chunks.back().find("Sentence number 39") != std::string::npos);
+        // a single huge word must still be split, without breaking UTF-8
+        std::string big;
+        for (int i = 0; i < 300; ++i) big += "\xC3\xA9"; // é x300 = 600 bytes
+        auto parts = odl::chunk_text(big, 100, 0);
+        bool utf8_ok = parts.size() >= 6;
+        for (auto & p : parts) if (odl::utf8_incomplete_tail(p) != 0 || (unsigned char) p[0] == 0xA9) utf8_ok = false;
+        CHECK(utf8_ok);
+        CHECK(odl::chunk_text("   \n\n  ", 100, 10).empty());
+        CHECK(odl::chunk_text("short text", 800, 120).size() == 1);
+    }
 }
 
 struct Collect { std::string text; int calls = 0; };
@@ -98,6 +120,77 @@ static bool collect(const char * piece, void * ud) {
     c->text += piece;
     c->calls++;
     return true;
+}
+
+
+static void test_index(odl_model * embedder, odl_model * llm, const char * label) {
+    printf("  index (%s)\n", label);
+    odl_index * idx = nullptr;
+    CHECK(odl_index_create(embedder, nullptr, &idx) == ODL_OK);
+    if (!idx) return;
+    int32_t n = 0;
+    CHECK(odl_index_add(idx, "hr-policy", "Employees get 24 days of paid vacation per year. Unused vacation days can be "
+                        "carried over until March 31 of the following year. Sick leave is unlimited with a doctor's note.", &n) == ODL_OK && n >= 1);
+    CHECK(odl_index_add(idx, "it-guide", "To reset your laptop password, open the self-service portal and choose Forgot password. "
+                        "The VPN client must be updated every quarter. Printers are on the second floor.", &n) == ODL_OK);
+    CHECK(odl_index_add(idx, "cafeteria", "The cafeteria serves lunch from 12:00 to 14:00. Vegetarian and vegan options are "
+                        "available every day. Coffee is free for all staff.", &n) == ODL_OK);
+    const int32_t total = odl_index_count(idx);
+    CHECK(total >= 3);
+
+    odl_search_hit * hits = nullptr;
+    int32_t nh = 0;
+    CHECK(odl_index_search(idx, "How many vacation days do I get?", 2, &hits, &nh) == ODL_OK && nh == 2);
+    CHECK(nh > 0 && strcmp(hits[0].doc_id, "hr-policy") == 0 && hits[0].score >= hits[1].score);
+    if (nh > 0) printf("    search top: %s (%.3f)\n", hits[0].doc_id, hits[0].score);
+    odl_search_hits_free(hits, nh);
+
+    CHECK(odl_index_search(idx, "how do I change my password", 1, &hits, &nh) == ODL_OK && nh == 1);
+    CHECK(nh == 1 && strcmp(hits[0].doc_id, "it-guide") == 0);
+    odl_search_hits_free(hits, nh);
+
+    char * ans = nullptr;
+    odl_search_hit * src = nullptr;
+    int32_t nsrc = 0;
+    CHECK(odl_ask(llm, idx, "Until when can unused vacation days be carried over?", 2, &ans, &src, &nsrc) == ODL_OK);
+    CHECK(ans && strstr(ans, "March"));
+    CHECK(nsrc == 2 && strcmp(src[0].doc_id, "hr-policy") == 0);
+    printf("    ask: %s\n", ans ? ans : "");
+    odl_string_free(ans);
+    odl_search_hits_free(src, nsrc);
+
+    // replace + remove
+    CHECK(odl_index_add(idx, "cafeteria", "The cafeteria is closed for renovation.", &n) == ODL_OK && n == 1);
+    int32_t removed = 0;
+    CHECK(odl_index_remove(idx, "it-guide", &removed) == ODL_OK && removed >= 1);
+
+    // encrypted save / load, wrong key, plain save / load
+    uint8_t key[32], bad[32];
+    odl_generate_key(key);
+    odl_generate_key(bad);
+    const std::string p_enc = tmp_path("odl_index.odlm"), p_plain = tmp_path("odl_index.bin");
+    CHECK(odl_index_save(idx, p_enc.c_str(), key) == ODL_OK);
+    CHECK(read_file(p_enc).find("renovation") == std::string::npos);
+    CHECK(odl_index_save(idx, p_plain.c_str(), nullptr) == ODL_OK);
+    odl_index * loaded = nullptr;
+    CHECK(odl_index_load(embedder, p_enc.c_str(), bad, &loaded) == ODL_ERR_DECRYPT);
+    CHECK(odl_index_load(embedder, p_enc.c_str(), nullptr, &loaded) == ODL_ERR_DECRYPT);
+    CHECK(odl_index_load(embedder, p_enc.c_str(), key, &loaded) == ODL_OK && loaded);
+    if (loaded) {
+        CHECK(odl_index_count(loaded) == odl_index_count(idx));
+        CHECK(odl_index_search(loaded, "Is the cafeteria open for lunch?", 1, &hits, &nh) == ODL_OK && nh == 1 && strcmp(hits[0].doc_id, "cafeteria") == 0);
+        odl_search_hits_free(hits, nh);
+        odl_index_free(loaded);
+    }
+    CHECK(odl_index_load(embedder, p_plain.c_str(), nullptr, &loaded) == ODL_OK && loaded);
+    odl_index_free(loaded);
+    if (embedder != llm) {
+        // vectors from another model are incompatible: refuse
+        CHECK(odl_index_load(llm, p_plain.c_str(), nullptr, &loaded) == ODL_ERR_INVALID_ARG);
+    }
+    remove(p_enc.c_str());
+    remove(p_plain.c_str());
+    odl_index_free(idx);
 }
 
 static void test_model(const char * path) {
@@ -176,7 +269,75 @@ static void test_model(const char * path) {
     printf("  embed: dim %d, sim(similar)=%.3f sim(unrelated)=%.3f\n", dim, ab, ac);
     CHECK(ab > ac);
 
+
+    // cancel from inside the streaming callback
+    {
+        struct Ctx { odl_model * m; int n = 0; } cctx{m};
+        auto cancel_cb = [](const char *, void * ud) -> bool {
+            auto * c = static_cast<Ctx *>(ud);
+            if (++c->n == 3) odl_model_cancel(c->m);
+            return true;
+        };
+        odl_gen_params lp = odl_gen_default_params();
+        lp.max_tokens = 200;
+        CHECK(odl_complete(m, "Write a long story about a dragon.", &lp, cancel_cb, &cctx, nullptr) == ODL_ERR_CANCELLED);
+        // model stays usable after a cancel
+        char * after = nullptr;
+        lp.max_tokens = 8;
+        lp.temperature = 0;
+        CHECK(odl_complete(m, "1, 2, 3,", &lp, nullptr, nullptr, &after) == ODL_OK && after);
+        odl_string_free(after);
+    }
+
+    // document index with the chat model as embedder
+    test_index(m, m, "chat model");
+
     odl_model_free(m);
+
+    // small context: a too-long turn fails cleanly and the session survives
+    {
+        odl_model_params mp = odl_model_default_params();
+        mp.n_ctx = 256;
+        odl_model * sm = nullptr;
+        CHECK(odl_model_load(path, &mp, &sm) == ODL_OK);
+        if (sm) {
+            odl_model_info si;
+            odl_model_get_info(sm, &si);
+            CHECK(si.n_ctx == 256);
+            odl_session * ss = nullptr;
+            CHECK(odl_session_create(sm, nullptr, &ss) == ODL_OK);
+            // one message bigger than the whole context: clean error
+            std::string longmsg;
+            for (int i = 0; i < 400; ++i) longmsg += "word ";
+            CHECK(odl_session_chat(ss, longmsg.c_str(), nullptr, nullptr, nullptr, nullptr) == ODL_ERR_CONTEXT_FULL);
+            // many medium turns: oldest turns are dropped automatically
+            odl_gen_params sp = odl_gen_default_params();
+            sp.max_tokens = 40;
+            sp.temperature = 0;
+            bool all_ok = true;
+            for (int t = 0; t < 8; ++t) {
+                std::string msg = "Turn " + std::to_string(t) + ": tell me one short fact about the number " + std::to_string(t * 7) +
+                                  ". Here is some padding text to make the message longer than usual for this test.";
+                char * r = nullptr;
+                if (odl_session_chat(ss, msg.c_str(), &sp, nullptr, nullptr, &r) != ODL_OK || !r) all_ok = false;
+                odl_string_free(r);
+            }
+            CHECK(all_ok);
+            odl_session_free(ss);
+            odl_model_free(sm);
+        }
+    }
+
+    // dedicated embedding model (BERT-style, non-causal, model-defined pooling)
+    if (const char * ep = getenv("ODL_TEST_EMBED_MODEL")) {
+        odl_model * em = nullptr;
+        odl_model * llm = nullptr;
+        CHECK(odl_model_load(ep, nullptr, &em) == ODL_OK);
+        CHECK(odl_model_load(path, nullptr, &llm) == ODL_OK);
+        if (em && llm) test_index(em, llm, "embedding model");
+        odl_model_free(em);
+        odl_model_free(llm);
+    }
 
     // encrypted round trip with the real model
     uint8_t key[32];

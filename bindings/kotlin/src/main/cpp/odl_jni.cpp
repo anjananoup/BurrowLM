@@ -297,3 +297,93 @@ JNI_FN(jlongArray, deviceInfo)(JNIEnv * env, jclass) {
 }
 
 JNI_FN(void, setLogLevel)(JNIEnv *, jclass, jint level) { odl_set_log_level(level); }
+
+// ---- document index -----------------------------------------------------------
+
+namespace {
+odl_index * I(jlong h) { return reinterpret_cast<odl_index *>(h); }
+
+jobjectArray make_hits(JNIEnv * env, odl_search_hit * hits, int32_t n) {
+    jclass cls = env->FindClass("com/ondevice/llm/SearchHit");
+    jmethodID ctor = env->GetMethodID(cls, "<init>", "(Ljava/lang/String;Ljava/lang/String;IF)V");
+    jobjectArray arr = env->NewObjectArray(n, cls, nullptr);
+    for (int32_t i = 0; i < n; ++i) {
+        jstring id = to_jstring(env, hits[i].doc_id), text = to_jstring(env, hits[i].text);
+        jobject o = env->NewObject(cls, ctor, id, text, jint(hits[i].chunk_index), jfloat(hits[i].score));
+        env->SetObjectArrayElement(arr, i, o);
+        env->DeleteLocalRef(o);
+        env->DeleteLocalRef(id);
+        env->DeleteLocalRef(text);
+    }
+    odl_search_hits_free(hits, n);
+    return arr;
+}
+
+bool read_key(JNIEnv * env, jbyteArray key, uint8_t out[32]) {
+    if (!key) return false;
+    if (env->GetArrayLength(key) != 32) return false;
+    env->GetByteArrayRegion(key, 0, 32, reinterpret_cast<jbyte *>(out));
+    return true;
+}
+} // namespace
+
+JNI_FN(jlong, indexCreate)(JNIEnv * env, jclass, jlong embedder, jint chunk, jint overlap) {
+    odl_index_params p{chunk, overlap};
+    odl_index * idx = nullptr;
+    if (throw_if_error(env, odl_index_create(M(embedder), &p, &idx))) return 0;
+    return reinterpret_cast<jlong>(idx);
+}
+
+JNI_FN(jlong, indexLoad)(JNIEnv * env, jclass, jlong embedder, jstring path, jbyteArray key) {
+    uint8_t k[32];
+    const bool has_key = read_key(env, key, k);
+    if (key && !has_key) { throw_if_error(env, ODL_ERR_INVALID_ARG); return 0; }
+    odl_index * idx = nullptr;
+    const odl_status st = odl_index_load(M(embedder), to_utf8(env, path).c_str(), has_key ? k : nullptr, &idx);
+    odl_secure_zero(k, sizeof k);
+    if (throw_if_error(env, st)) return 0;
+    return reinterpret_cast<jlong>(idx);
+}
+
+JNI_FN(void, indexFree)(JNIEnv *, jclass, jlong idx) { odl_index_free(I(idx)); }
+JNI_FN(jint, indexCount)(JNIEnv *, jclass, jlong idx) { return odl_index_count(I(idx)); }
+
+JNI_FN(jint, indexAdd)(JNIEnv * env, jclass, jlong idx, jstring id, jstring text) {
+    int32_t n = 0;
+    throw_if_error(env, odl_index_add(I(idx), to_utf8(env, id).c_str(), to_utf8(env, text).c_str(), &n));
+    return n;
+}
+
+JNI_FN(jint, indexRemove)(JNIEnv * env, jclass, jlong idx, jstring id) {
+    int32_t n = 0;
+    throw_if_error(env, odl_index_remove(I(idx), to_utf8(env, id).c_str(), &n));
+    return n;
+}
+
+JNI_FN(jobjectArray, indexSearch)(JNIEnv * env, jclass, jlong idx, jstring query, jint top_k) {
+    odl_search_hit * hits = nullptr;
+    int32_t n = 0;
+    if (throw_if_error(env, odl_index_search(I(idx), to_utf8(env, query).c_str(), top_k, &hits, &n))) return nullptr;
+    return make_hits(env, hits, n);
+}
+
+JNI_FN(jobject, indexAsk)(JNIEnv * env, jclass, jlong llm, jlong idx, jstring question, jint top_k) {
+    char * ans = nullptr;
+    odl_search_hit * src = nullptr;
+    int32_t n = 0;
+    if (throw_if_error(env, odl_ask(M(llm), I(idx), to_utf8(env, question).c_str(), top_k, &ans, &src, &n))) return nullptr;
+    jstring text = take_string(env, ans);
+    jobjectArray hits = make_hits(env, src, n);
+    jclass cls = env->FindClass("com/ondevice/llm/Answer");
+    jmethodID ctor = env->GetMethodID(cls, "<init>", "(Ljava/lang/String;[Lcom/ondevice/llm/SearchHit;)V");
+    return env->NewObject(cls, ctor, text, hits);
+}
+
+JNI_FN(void, indexSave)(JNIEnv * env, jclass, jlong idx, jstring path, jbyteArray key) {
+    uint8_t k[32];
+    const bool has_key = read_key(env, key, k);
+    if (key && !has_key) { throw_if_error(env, ODL_ERR_INVALID_ARG); return; }
+    const odl_status st = odl_index_save(I(idx), to_utf8(env, path).c_str(), has_key ? k : nullptr);
+    odl_secure_zero(k, sizeof k);
+    throw_if_error(env, st);
+}

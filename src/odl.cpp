@@ -582,16 +582,17 @@ odl_status make_sampler(const odl_model * m, const odl_gen_params & p, SmplPtr &
 }
 
 // Run prompt + generation. `n_past` is updated to the new KV length.
+// `reserve` = tokens that must stay free for the reply.
 odl_status generate(odl_model * m, llama_context * ctx, const std::string & prompt, bool add_special,
                     int32_t & n_past, const odl_gen_params & p, odl_token_callback cb, void * ud,
-                    const CancelFlags & flags, std::string & out) {
+                    const CancelFlags & flags, std::string & out, int32_t reserve = 1) {
     out.clear();
     std::vector<llama_token> toks;
     if (odl_status st = tokenize(m->vocab, prompt, add_special, toks); st != ODL_OK) return st;
     if (toks.empty()) return fail(ODL_ERR_INVALID_ARG, "empty prompt");
 
     const int32_t n_ctx = int32_t(llama_n_ctx(ctx));
-    if (n_past + int32_t(toks.size()) + 1 > n_ctx) {
+    if (n_past + int32_t(toks.size()) + std::max(1, reserve) > n_ctx) {
         return fail(ODL_ERR_CONTEXT_FULL, "input (" + std::to_string(toks.size()) + " tokens) does not fit the context of " +
                                               std::to_string(n_ctx) + " tokens");
     }
@@ -763,28 +764,49 @@ odl_status odl_session_chat(odl_session * s, const char * user_message, const od
     const odl_gen_params p = params ? *params : odl_gen_default_params();
 
     s->messages.emplace_back("user", user_message);
-    const std::string full = apply_template(s->m, s->messages, true);
-    if (full.empty()) { s->messages.pop_back(); return fail(ODL_ERR_INTERNAL, "failed to apply chat template"); }
+    const int32_t n_ctx   = int32_t(llama_n_ctx(s->ctx.get()));
+    const int32_t reserve = std::max<int32_t>(16, std::min<int32_t>(p.max_tokens > 0 ? p.max_tokens : 512, n_ctx / 4));
+    const size_t  first   = s->system_prompt.empty() ? 0 : 1; // never drop the system prompt
 
-    // Only feed what is new since the last turn. If the template re-rendered
-    // earlier turns differently, start over from a clean cache.
-    std::string delta;
-    if (!s->fed.empty() && full.compare(0, s->fed.size(), s->fed) == 0) {
-        delta = full.substr(s->fed.size());
-    } else {
-        llama_memory_clear(llama_get_memory(s->ctx.get()), true);
-        s->n_past = 0;
-        delta = full;
-    }
+    std::string full, reply;
+    odl_status st = ODL_OK;
+    for (;;) {
+        full = apply_template(s->m, s->messages, true);
+        if (full.empty()) { s->messages.pop_back(); return fail(ODL_ERR_INTERNAL, "failed to apply chat template"); }
 
-    const int32_t n_past_before = s->n_past;
-    std::string reply;
-    odl_status st = generate(s->m, s->ctx.get(), delta, s->n_past == 0, s->n_past, p, on_token, user_data, s->flags, reply);
-    if (st != ODL_OK) {
-        // Roll back this turn so the session stays usable.
+        // Only feed what is new since the last turn. If the template
+        // re-rendered earlier turns differently, start from a clean cache.
+        std::string delta;
+        if (!s->fed.empty() && full.compare(0, s->fed.size(), s->fed) == 0) {
+            delta = full.substr(s->fed.size());
+        } else {
+            llama_memory_clear(llama_get_memory(s->ctx.get()), true);
+            s->n_past = 0;
+            s->fed.clear();
+            delta = full;
+        }
+
+        const int32_t n_past_before = s->n_past;
+        st = generate(s->m, s->ctx.get(), delta, s->n_past == 0, s->n_past, p, on_token, user_data, s->flags, reply, reserve);
+        if (st == ODL_OK) break;
+
+        // Roll back this attempt so the session stays usable.
         llama_memory_seq_rm(llama_get_memory(s->ctx.get()), 0, n_past_before, -1);
         s->n_past = n_past_before;
+
+        // Conversation too long: drop the oldest user/assistant turn and
+        // re-process the shorter history. Give up when only the new message is left.
+        if (st == ODL_ERR_CONTEXT_FULL && s->messages.size() > first + 1) {
+            const size_t drop = std::min<size_t>(2, s->messages.size() - first - 1);
+            s->messages.erase(s->messages.begin() + long(first), s->messages.begin() + long(first + drop));
+            s->fed.clear(); // force a full re-render
+            continue;
+        }
         s->messages.pop_back();
+        if (st == ODL_ERR_CONTEXT_FULL) {
+            return fail(st, "message is too long for the context of " + std::to_string(n_ctx) +
+                                " tokens (with room for the reply); shorten it or load the model with a larger n_ctx");
+        }
         return st;
     }
     s->fed = full + reply;

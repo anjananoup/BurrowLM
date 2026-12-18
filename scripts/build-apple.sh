@@ -30,7 +30,7 @@ build_slice() { # name, extra cmake args...
   cmake --build "$OUT/$name" --config Release -j
   # Merge libodl + llama + ggml + monocypher into one static library.
   local libs
-  libs=$(find "$OUT/$name" -name '*.a' -not -path '*/CMakeFiles/*')
+  libs=$(find "$OUT/$name" -name '*.a' -not -path '*/CMakeFiles/*' -not -name libOdlCore.a)
   libtool -static -o "$OUT/$name/libOdlCore.a" $libs
 }
 

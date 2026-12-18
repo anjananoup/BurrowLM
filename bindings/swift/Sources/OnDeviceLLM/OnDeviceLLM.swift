@@ -345,3 +345,113 @@ public final class ChatSession: @unchecked Sendable {
         try await Task.detached { try self.send(message, options: options) }.value
     }
 }
+
+// MARK: - Document index (local RAG)
+
+public struct SearchHit {
+    public let docId: String
+    public let text: String
+    public let chunkIndex: Int32
+    public let score: Float
+}
+
+public struct Answer {
+    public let text: String
+    public let sources: [SearchHit]
+}
+
+private func readHits(_ hits: UnsafeMutablePointer<odl_search_hit>?, _ count: Int32) -> [SearchHit] {
+    guard let hits else { return [] }
+    defer { odl_search_hits_free(hits, count) }
+    return (0..<Int(count)).map { i in
+        let h = hits[i]
+        return SearchHit(docId: h.doc_id.map { String(cString: $0) } ?? "",
+                         text: h.text.map { String(cString: $0) } ?? "",
+                         chunkIndex: h.chunk_index, score: h.score)
+    }
+}
+
+/// Semantic search and question answering over the user's own documents.
+/// The embedder model is kept alive by the index. Thread-safe.
+public final class DocumentIndex: @unchecked Sendable {
+    private let embedder: LLM
+    private let handle: OpaquePointer
+
+    /// - Parameter embedder: an embedding model (e.g. bge-small) or the chat model itself.
+    public init(embedder: LLM, chunkChars: Int32 = 800, overlapChars: Int32 = 120) throws {
+        self.embedder = embedder
+        var p = odl_index_params(chunk_chars: chunkChars, overlap_chars: overlapChars)
+        var h: OpaquePointer?
+        try check(odl_index_create(embedder.handle, &p, &h))
+        handle = h!
+    }
+
+    /// Load an index saved with `save(to:key:)`.
+    public init(loadingFrom path: String, embedder: LLM, key: Data? = nil) throws {
+        self.embedder = embedder
+        var h: OpaquePointer?
+        if let key {
+            try key.withUnsafeBytes { kb in
+                try check(odl_index_load(embedder.handle, path, kb.bindMemory(to: UInt8.self).baseAddress, &h))
+            }
+        } else {
+            try check(odl_index_load(embedder.handle, path, nil, &h))
+        }
+        handle = h!
+    }
+
+    deinit { odl_index_free(handle) }
+
+    public var count: Int32 { odl_index_count(handle) }
+
+    /// Adds or replaces a document; returns the number of chunks.
+    @discardableResult
+    public func add(id: String, text: String) throws -> Int32 {
+        var n: Int32 = 0
+        try check(odl_index_add(handle, id, text, &n))
+        return n
+    }
+
+    @discardableResult
+    public func remove(id: String) throws -> Int32 {
+        var n: Int32 = 0
+        try check(odl_index_remove(handle, id, &n))
+        return n
+    }
+
+    public func search(_ query: String, topK: Int32 = 4) throws -> [SearchHit] {
+        var hits: UnsafeMutablePointer<odl_search_hit>?
+        var n: Int32 = 0
+        try check(odl_index_search(handle, query, topK, &hits, &n))
+        return readHits(hits, n)
+    }
+
+    public func ask(_ question: String, using llm: LLM, topK: Int32 = 4) throws -> Answer {
+        var ans: UnsafeMutablePointer<CChar>?
+        var src: UnsafeMutablePointer<odl_search_hit>?
+        var n: Int32 = 0
+        try check(odl_ask(llm.handle, handle, question, topK, &ans, &src, &n))
+        return Answer(text: takeString(ans), sources: readHits(src, n))
+    }
+
+    /// Save to disk; pass a key (from the Keychain) to encrypt the file.
+    public func save(to path: String, key: Data? = nil) throws {
+        if let key {
+            try key.withUnsafeBytes { kb in
+                try check(odl_index_save(handle, path, kb.bindMemory(to: UInt8.self).baseAddress))
+            }
+        } else {
+            try check(odl_index_save(handle, path, nil))
+        }
+    }
+
+    public func add(id: String, text: String) async throws -> Int32 {
+        try await Task.detached { try self.add(id: id, text: text) }.value
+    }
+    public func search(_ query: String, topK: Int32 = 4) async throws -> [SearchHit] {
+        try await Task.detached { try self.search(query, topK: topK) }.value
+    }
+    public func ask(_ question: String, using llm: LLM, topK: Int32 = 4) async throws -> Answer {
+        try await Task.detached { try self.ask(question, using: llm, topK: topK) }.value
+    }
+}
