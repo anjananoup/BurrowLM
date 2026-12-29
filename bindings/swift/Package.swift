@@ -21,5 +21,12 @@ let package = Package(
                 .linkedLibrary("c++"),
             ]
         ),
+        // Runs the Swift API end to end. Set BRW_TEST_MODEL to a small chat GGUF model
+        // (and optionally BRW_TEST_EMBED_MODEL to an embedding model); without it the
+        // model tests are skipped. `swift test` (macOS) or `xcodebuild test`.
+        .testTarget(
+            name: "BurrowLMTests",
+            dependencies: ["BurrowLM"]
+        ),
     ]
 )

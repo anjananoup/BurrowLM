@@ -90,6 +90,22 @@ jobs:
           curl -fsSL -o models/qwen0.5b.gguf "$QWEN_URL"
           BRW_TEST_MODEL="$PWD/models/qwen0.5b.gguf" ./build-macos/burrowlm-tests
 
+      - name: Swift API tests (macOS)
+        working-directory: bindings/swift
+        env:
+          BRW_TEST_MODEL: ${{ inputs.run_model_tests && format('{0}/models/qwen0.5b.gguf', github.workspace) || '' }}
+        run: swift test
+
+      - name: Swift API tests (iOS simulator)
+        working-directory: bindings/swift
+        env:
+          # Xcode hands TEST_RUNNER_* variables to the tests inside the simulator.
+          TEST_RUNNER_BRW_TEST_MODEL: ${{ inputs.run_model_tests && format('{0}/models/qwen0.5b.gguf', github.workspace) || '' }}
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in sorted(d.items(), reverse=True) if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          echo "Simulator: $UDID"
+          xcodebuild test -scheme BurrowLM -destination "id=$UDID" -quiet
+
       - name: Zip XCFramework
         run: cd bindings/swift && zip -qr BurrowLMCore.xcframework.zip BurrowLMCore.xcframework
 
