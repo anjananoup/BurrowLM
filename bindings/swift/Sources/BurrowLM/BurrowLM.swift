@@ -228,6 +228,7 @@ public final class LLM: @unchecked Sendable {
     }
 
     /// Decode extracted JSON straight into a Decodable type.
+    /// The model can answer `null` for a field it cannot find, so declare the fields as optionals.
     public func extract<T: Decodable>(_ type: T.Type, from text: String, fields: [String]) throws -> T {
         let json = try extractJSON(text, fields: fields)
         return try JSONDecoder().decode(T.self, from: Data(json.utf8))
