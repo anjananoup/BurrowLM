@@ -60,7 +60,7 @@ jobs:
   apple:
     if: inputs.target == 'apple' || inputs.target == 'both'
     name: iOS + macOS (XCFramework, Swift package)
-    runs-on: macos-14
+    runs-on: macos-26
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
