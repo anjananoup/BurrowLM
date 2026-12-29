@@ -265,9 +265,9 @@ as a second `brw_model` and use it with `brw_embed`.
 | Kotlin binding + JNI bridge | ✅ JNI bridge run on a desktop JVM against the real model (incl. emoji round-trip) |
 | Android AAR | ✅ built with Gradle 8.14 + NDK 27.2 (arm64-v8a, x86_64, 16 KB page aligned). Not yet run on a phone or emulator. |
 | C# binding | ✅ built with .NET 8 and run on Linux against `libburrowlm.so`: `bindings/csharp/BurrowLM.Smoke` passes 11/11 end-to-end checks |
-| Swift binding / iOS xcframework | ⚠️ written but **not compiled**: needs a Mac with Xcode (`scripts/build-apple.sh`) |
+| Swift binding / iOS xcframework | ✅ built on GitHub Actions (`macos-26`, Apple silicon): `BurrowLMCore.xcframework` for iOS device, iOS simulator and macOS; the Swift package compiles for macOS and iOS. 86/86 C++ end-to-end tests pass on macOS. The Swift API itself has not been run yet, and nothing has run on an iPhone. |
 | Windows `burrowlm.dll` | ✅ built with Visual Studio 2022 on GitHub Actions (Windows x64, CPU). 86/86 C++ end-to-end tests and the C# check program pass there, including encrypted model loading. Not yet run on Windows on Arm or with a GPU. |
-| GPU paths (Metal / Vulkan / CUDA) | ⚠️ untested here (no GPU in the build environment) |
+| GPU paths (Metal / Vulkan / CUDA) | ✅ Metal: the macOS end-to-end tests ran with all 24 layers on the GPU. ⚠️ Vulkan and CUDA untested (no such GPU in CI). |
 
 ## Performance tips
 - **Android:** the default AAR targets baseline ARMv8 so it runs on every arm64 phone. For noticeably
@@ -286,13 +286,13 @@ as a second `brw_model` and use it with `brw_embed`.
 
 ## Continuous integration (GitHub Actions)
 
-| Workflow | When | What | Cost on a private repo |
+| Workflow | When | What | Cost |
 |---|---|---|---|
-| `ci.yml` | every push and pull request | Linux build + all tests with real models, C# end-to-end check, Android AAR (downloadable from the run page) | ~15–20 counted minutes |
-| `platforms.yml` | manual only: Actions tab → **Platforms** → **Run workflow** | Windows `burrowlm.dll` and/or iOS + macOS XCFramework and Swift package, optional model tests | Windows ~30, Apple ~200 counted minutes |
+| `ci.yml` | every push and pull request | Linux build + all tests with real models, C# end-to-end check, Android AAR (downloadable from the run page) | free (public repo) |
+| `platforms.yml` | manual only: Actions tab → **Platforms** → **Run workflow** | Windows `burrowlm.dll` and/or iOS + macOS XCFramework and Swift package, optional model tests | free (public repo) |
 
-On a free account a private repo gets a monthly allowance of free minutes; Windows minutes count 2× and
-macOS 10×. When the allowance runs out, jobs stop. Nothing is billed unless you set a spending limit.
+Standard GitHub-hosted runners are free for public repositories. (A private repo would use the monthly
+allowance of free minutes, with Windows counted 2× and macOS 10×.)
 
 ## License
 

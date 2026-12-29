@@ -1,8 +1,6 @@
-# Windows and Apple builds. Manual only (Actions tab > "Platforms" > Run workflow),
-# because Windows minutes count 2x and macOS minutes 10x against the free
-# allowance of a private repository. Rough cost per run:
-#   windows: ~15 min real = ~30 counted minutes
-#   apple:   ~20 min real = ~200 counted minutes
+# Windows and Apple builds. Manual only (Actions tab > "Platforms" > Run workflow).
+# Free while the repository is public. Rough real time per run:
+#   windows: ~15 min    apple (macos-26): ~20 min
 name: Platforms
 
 on:
